@@ -1,0 +1,49 @@
+@import "tailwindcss";
+
+@theme {
+  /* Approved Dharti Agri Rentals Visual System */
+  --color-brand-50: #f2f7f4;
+  --color-brand-100: #e0ece6;
+  --color-brand-200: #bfd6cb;
+  --color-brand-500: #2f6f54;
+  --color-brand-600: #245943;
+  --color-brand-700: #1c4735;
+  --color-brand-800: #173b2b;
+  --color-brand-900: #172b21;
+
+  --color-harvest-100: #fef3c7;
+  --color-harvest-500: #d97706;
+  --color-harvest-600: #b45309;
+
+  --color-surface-canvas: #f5f7f4;
+  --color-surface-card: #ffffff;
+  --color-surface-muted: #edf1ec;
+  --color-border-subtle: #dce3dd;
+
+  --font-sans: "Inter", "Noto Sans Devanagari", system-ui, -apple-system, sans-serif;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+  }
+
+  html,
+  body,
+  #root {
+    min-height: 100%;
+  }
+
+  body {
+    background-color: var(--color-surface-canvas);
+    color: var(--color-brand-900);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    overflow-x: hidden;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-brand-600);
+    outline-offset: 2px;
+  }
+}
