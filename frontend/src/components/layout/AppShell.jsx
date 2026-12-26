@@ -217,15 +217,15 @@ export default function AppShell() {
           )}
         </div>
 
-        <nav aria-label="Main navigation" className="flex-1 space-y-5 overflow-y-auto px-3 py-4">
+        <nav aria-label="Main navigation" className="flex-1 space-y-3.5 overflow-y-auto px-3 py-3">
           {navGroups.map((group) => (
             <div key={group.key}>
               {!isNarrow && (
-                <p className="mb-2 px-3 text-[10px] font-semibold tracking-wider text-brand-200/75">
+                <p className="mb-1 px-3 text-[10px] font-semibold tracking-wider text-brand-200/75">
                   {group.heading}
                 </p>
               )}
-              <div className="space-y-1">
+              <div className="space-y-0.5">
                 {group.items.map((item) => {
                   const Icon = item.icon;
                   return (
@@ -236,8 +236,8 @@ export default function AppShell() {
                       title={isNarrow ? item.label : undefined}
                       onClick={() => setMobileOpen(false)}
                       className={({ isActive }) =>
-                        `flex min-h-11 items-center rounded-xl px-3 py-2.5 text-sm font-medium transition ${
-                          isNarrow ? 'justify-center' : 'gap-3'
+                        `flex min-h-9 items-center rounded-xl px-3 py-2 text-[13px] font-medium transition ${
+                          isNarrow ? 'justify-center' : 'gap-2.5'
                         } ${
                           isActive
                             ? 'bg-brand-600 text-white shadow-sm ring-1 ring-white/15'

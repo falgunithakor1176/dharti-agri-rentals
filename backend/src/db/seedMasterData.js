@@ -50,15 +50,21 @@ const VILLAGES = [
   { name: 'Lasudiya Parmar', block: 'Sanwer', factor: '0.625000', lat: null, lng: null },
 ];
 
+// 41 realistic first names × 31 realistic surnames = 1,271 unique full names
 const FIRST_NAMES = [
-  'Ramesh', 'Mohan', 'Sunita', 'Govind', 'Kamlesh', 'Mahesh', 'Kiran', 'Babulal',
-  'Savita', 'Hemant', 'Lakshmi', 'Shankar', 'Devendra', 'Rekha', 'Narendra',
-  'Omprakash', 'Seema', 'Jagdish', 'Pankaj', 'Kavita', 'Bhagwan', 'Radha',
-  'Vijay', 'Anil', 'Geeta', 'Sohan', 'Harish', 'Kailash', 'Meena', 'Ratan',
+  'Aarav', 'Ajay', 'Anil', 'Arjun', 'Ashok', 'Babulal', 'Bhagwan', 'Bharat',
+  'Deepak', 'Devendra', 'Dinesh', 'Ganesh', 'Geeta', 'Govind', 'Harish',
+  'Hemant', 'Jagdish', 'Jitendra', 'Kailash', 'Kamlesh', 'Kavita', 'Kiran',
+  'Kishore', 'Lakshmi', 'Mahesh', 'Manoj', 'Meena', 'Mohan', 'Mukesh',
+  'Narendra', 'Omprakash', 'Pankaj', 'Prakash', 'Rajesh', 'Ramesh', 'Ratan',
+  'Rekha', 'Sandeep', 'Savita', 'Seema', 'Shankar',
 ];
 const LAST_NAMES = [
   'Patel', 'Choudhary', 'Patidar', 'Sharma', 'Verma', 'Yadav', 'Solanki',
   'Malviya', 'Gurjar', 'Prajapati', 'Rathore', 'Chauhan', 'Joshi', 'Tiwari',
+  'Dangi', 'Khati', 'Carpenter', 'Mewada', 'Rajput', 'Parmar', 'Sisodiya',
+  'Panwar', 'Kumawat', 'Saini', 'Thakur', 'Mishra', 'Dubey', 'Shukla',
+  'Panchal', 'Bairagi', 'Nagar',
 ];
 const FIELD_LABELS = [
   'Nadi Wala Khet', 'Road Side Plot', 'Canal East Field', 'Peepal Tree Plot',
@@ -208,8 +214,9 @@ export async function seedMasterData(pool, { totalFarmersTarget = 1200, linkedDe
         ? allFarmerRows[offlineIdx - 1].phone
         : `+9193000${String(offlineIdx).padStart(5, '0')}`;
 
-      const first = FIRST_NAMES[(offlineIdx * 5) % FIRST_NAMES.length];
-      const last = LAST_NAMES[(offlineIdx * 3) % LAST_NAMES.length];
+      const nameIdx = offlineIdx - 1;
+      const first = FIRST_NAMES[nameIdx % FIRST_NAMES.length];
+      const last = LAST_NAMES[Math.floor(nameIdx / FIRST_NAMES.length) % LAST_NAMES.length];
       const fullName = isSharedFamily ? `${first} ${last} (Family)` : `${first} ${last}`;
       const phoneOwnerNote = isSharedFamily
         ? `Shared family phone with ${allFarmerRows[offlineIdx - 1].full_name} (demo)`
