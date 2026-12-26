@@ -81,10 +81,10 @@ flowchart TD
 
 | # | Module | HLD | LLD | Implementation Status |
 |---|---|---|---|---|
-| 01 | **Authentication & RBAC** | [01-auth-rbac-hld.md](modules/01-auth-rbac-hld.md) | [01-auth-rbac-lld.md](modules/01-auth-rbac-lld.md) | DB & Backend written (pending review & DB run); Frontend pending |
-| 02 | Villages, Farmers & Fields | Planned | Planned | Not started |
-| 03 | Fleet, Equipment, Services & Rates | Planned | Planned | Not started |
-| 04 | Operators, Skills & Leave | Planned | Planned | Not started |
+| 01 | **Authentication & RBAC** | [01-auth-rbac-hld.md](modules/01-auth-rbac-hld.md) | [01-auth-rbac-lld.md](modules/01-auth-rbac-lld.md) | Implemented & verified (Module 01 complete) |
+| 02A | **Villages, Farmers & Fields** | [02a-villages-farmers-fields-hld.md](modules/02a-villages-farmers-fields-hld.md) | [02a-villages-farmers-fields-lld.md](modules/02a-villages-farmers-fields-lld.md) | Backend (36/36 tests) & Frontend implemented (`/villages`, `/farmers`, `/farmers/new`, `/farmers/:id`, `/my-farm`) |
+| 02B | Fleet, Equipment, Services & Rates | Planned | Planned | Not started |
+| 02C | Operators, Skills & Availability | Planned | Planned | Not started |
 | 05 | Bookings, Groups & Fair Queue | Planned | Planned | Not started |
 | 06 | Scheduling & Travel Buffers | Planned | Planned | Not started |
 | 07 | Field Jobs, Meters, Fuel & Follow-Ups | Planned | Planned | Not started |

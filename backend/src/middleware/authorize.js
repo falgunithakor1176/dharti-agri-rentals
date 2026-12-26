@@ -36,6 +36,24 @@ export function requireAnyPermission(...permissionCodes) {
   };
 }
 
+export function requireAnyRole(...roleCodes) {
+  return (req, _res, next) => {
+    try {
+      if (!req.auth) {
+        throw new UnauthorizedError('Authentication required', 'UNAUTHORIZED');
+      }
+      const userRoles = new Set(req.auth.roles || []);
+      const allowed = roleCodes.some((role) => userRoles.has(role));
+      if (!allowed) {
+        throw new ForbiddenError('You do not have permission to access this resource');
+      }
+      next();
+    } catch (err) {
+      next(err);
+    }
+  };
+}
+
 export function requirePasswordChanged(req, _res, next) {
   try {
     if (!req.auth) {

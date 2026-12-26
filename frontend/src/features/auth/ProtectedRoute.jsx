@@ -14,10 +14,11 @@ export function FullPageLoader({ label = 'Checking session...' }) {
 
 export default function ProtectedRoute({
   requiredPermission = null,
+  allowedRoles = null,
   allowPasswordChangePending = false,
   children = null,
 }) {
-  const { user, isAuthenticated, isBootstrapping, hasPermission } = useAuth();
+  const { user, isAuthenticated, isBootstrapping, hasPermission, hasRole } = useAuth();
   const location = useLocation();
 
   if (isBootstrapping) {
@@ -32,10 +33,13 @@ export default function ProtectedRoute({
     return <Navigate to="/change-password" replace />;
   }
 
+  if (allowedRoles && allowedRoles.length > 0 && !allowedRoles.some((r) => hasRole(r))) {
+    return <ForbiddenPage missingPermission={`Role: ${allowedRoles.join(' / ')}`} />;
+  }
+
   if (requiredPermission && !hasPermission(requiredPermission)) {
     return <ForbiddenPage missingPermission={requiredPermission} />;
   }
 
   return children || <Outlet />;
 }
-

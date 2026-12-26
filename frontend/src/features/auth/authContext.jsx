@@ -53,23 +53,31 @@ export function AuthProvider({ children }) {
     };
   }, [clearAuthState]);
 
-  const login = useCallback(async ({ phone, password }) => {
-    const data = await loginRequest({
-      phone,
-      password,
-      deviceLabel: typeof navigator !== 'undefined' ? navigator.userAgent.slice(0, 80) : undefined,
-    });
-    setAccessToken(data.accessToken);
-    setUser(data.user);
-    return data.user;
-  }, []);
+  const login = useCallback(
+    async ({ phone, password }) => {
+      const data = await loginRequest({
+        phone,
+        password,
+        deviceLabel: typeof navigator !== 'undefined' ? navigator.userAgent.slice(0, 80) : undefined,
+      });
+      queryClient.clear();
+      setAccessToken(data.accessToken);
+      setUser(data.user);
+      return data.user;
+    },
+    [queryClient]
+  );
 
-  const changePassword = useCallback(async (payload) => {
-    const data = await changePasswordRequest(payload);
-    setAccessToken(data.accessToken);
-    setUser(data.user);
-    return data.user;
-  }, []);
+  const changePassword = useCallback(
+    async (payload) => {
+      const data = await changePasswordRequest(payload);
+      queryClient.clear();
+      setAccessToken(data.accessToken);
+      setUser(data.user);
+      return data.user;
+    },
+    [queryClient]
+  );
 
   const logout = useCallback(async () => {
     try {

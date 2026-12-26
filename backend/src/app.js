@@ -16,6 +16,15 @@ import { createAuthRouter } from './modules/auth/auth.routes.js';
 import { createUsersService } from './modules/users/users.service.js';
 import { createUsersController } from './modules/users/users.controller.js';
 import { createUsersRouter } from './modules/users/users.routes.js';
+import { createVillagesService } from './modules/villages/villages.service.js';
+import { createVillagesController } from './modules/villages/villages.controller.js';
+import { createVillagesRouter } from './modules/villages/villages.routes.js';
+import { createFarmersService } from './modules/farmers/farmers.service.js';
+import { createFarmersController } from './modules/farmers/farmers.controller.js';
+import { createFarmersRouter } from './modules/farmers/farmers.routes.js';
+import { createFieldsService } from './modules/fields/fields.service.js';
+import { createFieldsController } from './modules/fields/fields.controller.js';
+import { createFieldsRouter } from './modules/fields/fields.routes.js';
 
 export function createApp({ db = getPool(), env = getEnv(), logger = defaultLogger, rateLimitOptions } = {}) {
   const app = express();
@@ -67,6 +76,18 @@ export function createApp({ db = getPool(), env = getEnv(), logger = defaultLogg
   const usersService = createUsersService({ db, env });
   const usersController = createUsersController({ usersService });
   app.use('/api/users', createUsersRouter({ usersController, authenticate }));
+
+  const villagesService = createVillagesService({ db });
+  const villagesController = createVillagesController({ villagesService });
+  app.use('/api/villages', createVillagesRouter({ villagesController, authenticate }));
+
+  const fieldsService = createFieldsService({ db });
+  const fieldsController = createFieldsController({ fieldsService });
+
+  const farmersService = createFarmersService({ db });
+  const farmersController = createFarmersController({ farmersService });
+  app.use('/api/farmers', createFarmersRouter({ farmersController, fieldsController, authenticate }));
+  app.use('/api/fields', createFieldsRouter({ fieldsController, authenticate }));
 
   app.use(notFoundHandler);
   app.use(errorHandler);

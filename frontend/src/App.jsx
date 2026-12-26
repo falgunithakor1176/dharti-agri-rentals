@@ -8,6 +8,11 @@ import AdminUsersPage from '@/features/auth/AdminUsersPage';
 import CreateUserPage from '@/features/auth/CreateUserPage';
 import AppShell from '@/components/layout/AppShell';
 import HomePage from '@/pages/HomePage';
+import VillagesPage from '@/features/masterData/VillagesPage';
+import FarmersPage from '@/features/masterData/FarmersPage';
+import FarmerFormPage from '@/features/masterData/FarmerFormPage';
+import FarmerDetailsPage from '@/features/masterData/FarmerDetailsPage';
+import MyFarmPage from '@/features/masterData/MyFarmPage';
 import NotFoundPage from '@/pages/NotFoundPage';
 
 export default function App() {
@@ -32,6 +37,50 @@ export default function App() {
       <Route element={<ProtectedRoute />}>
         <Route element={<AppShell />}>
           <Route path="/workspace" element={<HomePage />} />
+
+          {/* Module 02A — Villages, Farmers & Fields */}
+          <Route
+            path="/villages"
+            element={
+              <ProtectedRoute requiredPermission="villages:read">
+                <VillagesPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/farmers"
+            element={
+              <ProtectedRoute allowedRoles={['OWNER', 'MANAGER', 'STAFF']}>
+                <FarmersPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/farmers/new"
+            element={
+              <ProtectedRoute allowedRoles={['OWNER', 'MANAGER', 'STAFF']}>
+                <FarmerFormPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/farmers/:id"
+            element={
+              <ProtectedRoute allowedRoles={['OWNER', 'MANAGER', 'STAFF']}>
+                <FarmerDetailsPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/my-farm"
+            element={
+              <ProtectedRoute allowedRoles={['FARMER']}>
+                <MyFarmPage />
+              </ProtectedRoute>
+            }
+          />
+
+          {/* Module 01 — Users & Access */}
           <Route
             path="/settings/users"
             element={
@@ -54,4 +103,3 @@ export default function App() {
     </Routes>
   );
 }
-
