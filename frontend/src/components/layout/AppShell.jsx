@@ -186,7 +186,7 @@ export default function AppShell() {
     return (
       <div className="flex h-full flex-col bg-brand-900 text-white">
         <div
-          className={`flex h-16 items-center border-b border-white/10 ${
+          className={`flex h-14 shrink-0 items-center border-b border-white/10 ${
             isNarrow ? 'justify-center px-2' : 'justify-between px-4'
           }`}
         >
@@ -217,11 +217,11 @@ export default function AppShell() {
           )}
         </div>
 
-        <nav aria-label="Main navigation" className="flex-1 space-y-3.5 overflow-y-auto px-3 py-3">
+        <nav aria-label="Main navigation" className="sidebar-scroll flex-1 space-y-2.5 overflow-y-auto px-2.5 py-2.5">
           {navGroups.map((group) => (
             <div key={group.key}>
               {!isNarrow && (
-                <p className="mb-1 px-3 text-[10px] font-semibold tracking-wider text-brand-200/75">
+                <p className="mb-0.5 px-3 text-[10px] font-semibold tracking-wider text-brand-200/70">
                   {group.heading}
                 </p>
               )}
@@ -236,7 +236,7 @@ export default function AppShell() {
                       title={isNarrow ? item.label : undefined}
                       onClick={() => setMobileOpen(false)}
                       className={({ isActive }) =>
-                        `flex min-h-9 items-center rounded-xl px-3 py-2 text-[13px] font-medium transition ${
+                        `flex h-8.5 items-center rounded-lg px-3 text-[13px] font-medium transition ${
                           isNarrow ? 'justify-center' : 'gap-2.5'
                         } ${
                           isActive
@@ -255,14 +255,14 @@ export default function AppShell() {
           ))}
         </nav>
 
-        <div className="space-y-1 border-t border-white/10 p-3">
+        <div className="shrink-0 space-y-0.5 border-t border-white/10 p-2.5">
           {!isMobile && (
             <button
               type="button"
               onClick={() => setCollapsed((prev) => !prev)}
               aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-              className={`flex min-h-9 w-full items-center rounded-xl px-3 text-xs font-medium text-white/70 hover:bg-white/10 hover:text-white ${
-                isNarrow ? 'justify-center' : 'gap-3'
+              className={`flex h-8 w-full items-center rounded-lg px-3 text-xs font-medium text-white/70 hover:bg-white/10 hover:text-white ${
+                isNarrow ? 'justify-center' : 'gap-2.5'
               }`}
             >
               {collapsed ? (
@@ -279,8 +279,8 @@ export default function AppShell() {
             type="button"
             onClick={() => setLang(lang === 'en' ? 'hi' : 'en')}
             title={isNarrow ? (lang === 'en' ? 'हिन्दी' : 'English') : undefined}
-            className={`flex min-h-10 w-full items-center rounded-xl px-3 text-xs font-medium text-white/80 hover:bg-white/10 hover:text-white ${
-              isNarrow ? 'justify-center' : 'gap-3'
+            className={`flex h-8 w-full items-center rounded-lg px-3 text-xs font-medium text-white/80 hover:bg-white/10 hover:text-white ${
+              isNarrow ? 'justify-center' : 'gap-2.5'
             }`}
           >
             <Globe className="h-4 w-4 shrink-0 text-brand-200" aria-hidden="true" />
@@ -291,8 +291,8 @@ export default function AppShell() {
             onClick={handleLogout}
             disabled={loggingOut}
             title={isNarrow ? (isHi ? 'साइन आउट' : 'Sign out') : undefined}
-            className={`flex min-h-11 w-full items-center rounded-xl px-3 text-sm font-medium text-white/85 transition hover:bg-red-500/20 hover:text-red-100 disabled:opacity-60 ${
-              isNarrow ? 'justify-center' : 'gap-3'
+            className={`flex h-9 w-full items-center rounded-lg px-3 text-[13px] font-medium text-white/85 transition hover:bg-red-500/20 hover:text-red-100 disabled:opacity-60 ${
+              isNarrow ? 'justify-center' : 'gap-2.5'
             }`}
           >
             <LogOut className="h-4 w-4 shrink-0" aria-hidden="true" />

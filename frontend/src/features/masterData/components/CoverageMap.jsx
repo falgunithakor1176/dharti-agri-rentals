@@ -17,9 +17,9 @@ function escapeHtml(str) {
 function makeCountIcon(count, label) {
   return L.divIcon({
     className: 'dharti-map-marker',
-    html: `<div style="display:flex;align-items:center;justify-content:center;width:36px;height:36px;border-radius:9999px;background:#245943;color:#ffffff;font-weight:700;font-size:12px;border:2px solid #ffffff;box-shadow:0 4px 10px rgba(23,43,33,0.28);" title="${escapeHtml(label)}">${Number(count) || 0}</div>`,
-    iconSize: [36, 36],
-    iconAnchor: [18, 18],
+    html: `<div style="display:flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:9999px;background:#245943;color:#ffffff;font-weight:700;font-size:11px;border:1.5px solid #ffffff;box-shadow:0 3px 8px rgba(23,43,33,0.28);" title="${escapeHtml(label)}">${Number(count) || 0}</div>`,
+    iconSize: [28, 28],
+    iconAnchor: [14, 14],
   });
 }
 
@@ -173,7 +173,7 @@ export default function CoverageMap({
       }
 
       if (bounds.length > 0 && !map._dhartiFitted) {
-        map.fitBounds(bounds, { padding: [36, 36], maxZoom: 12 });
+        map.fitBounds(bounds, { padding: [24, 24], maxZoom: 10 });
         map._dhartiFitted = true;
       }
     };

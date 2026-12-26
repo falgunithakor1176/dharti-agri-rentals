@@ -16,6 +16,7 @@ import {
 import {
   Bar,
   BarChart,
+  LabelList,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -32,9 +33,11 @@ import {
   getVillageMapSummaryRequest,
 } from '@/features/masterData/masterDataApi';
 import { listBookingsRequest, listInvoicesRequest } from '@/features/operations/opsApi';
+import { listEquipmentRequest } from '@/features/fleet/fleetApi';
 import {
   CalendarClock,
   Receipt,
+  Tractor,
   Wallet,
 } from 'lucide-react';
 import PageHeader from '@/components/ui/PageHeader';
@@ -97,6 +100,13 @@ export default function HomePage() {
     staleTime: 30_000,
   });
 
+  const equipmentStatsQuery = useQuery({
+    queryKey: ['dashboard', 'equipment-counts'],
+    queryFn: ({ signal }) => listEquipmentRequest({ page: 1, limit: 1 }, { signal }),
+    enabled: isDeskRole && hasPermission('equipment:read'),
+    staleTime: 60_000,
+  });
+
   const myProfileQuery = useQuery({
     queryKey: ['dashboard', 'farmer-me'],
     queryFn: ({ signal }) => getMyFarmerProfileRequest({ signal }),
@@ -134,6 +144,7 @@ export default function HomePage() {
 
   const bookingCounts = bookingsStatsQuery.data?.counts;
   const billingSummary = billingStatsQuery.data?.summary;
+  const equipmentCounts = equipmentStatsQuery.data?.counts;
 
   return (
     <div className="space-y-6">
@@ -269,6 +280,17 @@ export default function HomePage() {
             tone={Number(billingSummary?.totalDue) > 0 ? 'amber' : 'slate'}
             loading={billingStatsQuery.isLoading}
           />
+          <SummaryCard
+            label={isHi ? 'कुल उपकरण' : 'Fleet Units'}
+            value={equipmentCounts?.total_active?.toLocaleString('en-IN')}
+            sub={
+              equipmentCounts
+                ? `${equipmentCounts.in_service} in service · ${equipmentCounts.out_of_service} out`
+                : ''
+            }
+            icon={Tractor}
+            loading={equipmentStatsQuery.isLoading}
+          />
         </div>
       )}
 
@@ -311,8 +333,8 @@ export default function HomePage() {
               ) : (
                 <div className="mt-3 h-48 w-full">
                   <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={topVillagesChart} layout="vertical" margin={{ left: 0, right: 12 }}>
-                      <XAxis type="number" hide />
+                    <BarChart data={topVillagesChart} layout="vertical" margin={{ left: 0, right: 32 }}>
+                      <XAxis type="number" hide domain={[0, 'dataMax + 5']} />
                       <YAxis
                         type="category"
                         dataKey="name"
@@ -329,7 +351,13 @@ export default function HomePage() {
                           fontSize: '12px',
                         }}
                       />
-                      <Bar dataKey="farmers" fill="#245943" radius={[0, 6, 6, 0]} barSize={16} />
+                      <Bar dataKey="farmers" fill="#245943" radius={[0, 6, 6, 0]} barSize={16}>
+                        <LabelList
+                          dataKey="farmers"
+                          position="right"
+                          style={{ fontSize: 11, fontWeight: 600, fill: '#172b21' }}
+                        />
+                      </Bar>
                     </BarChart>
                   </ResponsiveContainer>
                 </div>
