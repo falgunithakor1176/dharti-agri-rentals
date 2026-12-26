@@ -2,9 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import {
-  AlertCircle,
   Check,
-  CheckCircle2,
   Copy,
   KeyRound,
   RotateCcw,
@@ -15,6 +13,8 @@ import {
 import DataTable from '@/components/ui/DataTable';
 import FilterBar from '@/components/ui/FilterBar';
 import Pagination from '@/components/ui/Pagination';
+import ConfirmDialog from '@/components/ui/ConfirmDialog';
+import NoticeBanner from '@/components/ui/NoticeBanner';
 import { useLanguage } from '@/i18n/LanguageContext';
 import {
   deactivateUserRequest,
@@ -36,7 +36,8 @@ const DEFAULT_PAGE_SIZE = 10;
 
 export default function AdminUsersPage() {
   const { hasPermission } = useAuth();
-  const { t } = useLanguage();
+  const { lang, t } = useLanguage();
+  const isHi = lang === 'hi';
   const canManageUsers = hasPermission('users:manage');
   const queryClient = useQueryClient();
 
@@ -49,6 +50,7 @@ export default function AdminUsersPage() {
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
 
   const [banner, setBanner] = useState(null);
+  const [resetTarget, setResetTarget] = useState(null);
   const [tempResetInfo, setTempResetInfo] = useState(null);
   const [copied, setCopied] = useState(false);
 
@@ -82,12 +84,21 @@ export default function AdminUsersPage() {
   const resetPwdMutation = useMutation({
     mutationFn: resetUserPasswordRequest,
     onSuccess: (data) => {
-      setBanner(null);
+      setResetTarget(null);
       setTempResetInfo(data);
       setCopied(false);
+      setBanner({
+        type: 'success',
+        text: isHi
+          ? `${data.user.fullName} का पासवर्ड रीसेट हो गया। पिछला पासवर्ड तुरंत अमान्य कर दिया गया है — नीचे दिया गया नया अस्थायी पासवर्ड साझा करें।`
+          : `Password reset for ${data.user.fullName}. The previous password is now invalid — share the new one-time temporary password shown below.`,
+      });
       invalidate();
     },
-    onError: (err) => setBanner({ type: 'error', text: err.message }),
+    onError: (err) => {
+      setResetTarget(null);
+      setBanner({ type: 'error', text: err.message });
+    },
   });
 
   const deactivateMutation = useMutation({
@@ -210,12 +221,12 @@ export default function AdminUsersPage() {
                 disabled={resetPwdMutation.isPending}
                 onClick={() => {
                   setBanner(null);
-                  resetPwdMutation.mutate(u.id);
+                  setResetTarget(u);
                 }}
                 className="inline-flex items-center gap-1 rounded-lg border border-border-subtle px-2.5 py-1.5 text-xs font-medium text-brand-900 hover:bg-surface-muted disabled:opacity-50"
               >
                 <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
-                Reset Pwd
+                {isHi ? 'पासवर्ड रीसेट' : 'Reset Pwd'}
               </button>
             )}
 
@@ -260,6 +271,7 @@ export default function AdminUsersPage() {
       reactivateMutation.isPending,
       t.users.active,
       t.users.deactivated,
+      isHi,
     ]
   );
 
@@ -411,23 +423,12 @@ export default function AdminUsersPage() {
         </div>
       )}
 
-      {banner && (
-        <div
-          role={banner.type === 'error' ? 'alert' : 'status'}
-          className={`flex items-start gap-2.5 rounded-xl border px-4 py-3 text-sm ${
-            banner.type === 'error'
-              ? 'border-red-200 bg-red-50 text-red-800'
-              : 'border-emerald-200 bg-emerald-50 text-emerald-800'
-          }`}
-        >
-          {banner.type === 'error' ? (
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-          ) : (
-            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-          )}
-          <span>{banner.text}</span>
-        </div>
-      )}
+      <NoticeBanner
+        notice={
+          banner ? { tone: banner.type === 'error' ? 'error' : 'success', message: banner.text } : null
+        }
+        onDismiss={() => setBanner(null)}
+      />
 
       {/* Search & Filters */}
       <FilterBar
@@ -491,6 +492,30 @@ export default function AdminUsersPage() {
           }}
         />
       </section>
+
+      <ConfirmDialog
+        open={Boolean(resetTarget)}
+        title={
+          isHi
+            ? `${resetTarget?.fullName} का पासवर्ड रीसेट करें?`
+            : `Reset password for ${resetTarget?.fullName}?`
+        }
+        description={
+          isHi
+            ? 'यह तुरंत पिछला पासवर्ड (किसी भी पूर्व अस्थायी पासवर्ड सहित) अमान्य कर देगा और सभी सक्रिय सत्र समाप्त कर देगा। कर्मचारी को नए उत्पन्न अस्थायी पासवर्ड से साइन इन करना होगा।'
+            : 'This immediately invalidates the previous password (including any earlier temporary password) and revokes all active sessions. The user must sign in using the newly generated temporary credentials.'
+        }
+        confirmLabel={isHi ? 'पासवर्ड रीसेट करें' : 'Reset password'}
+        cancelLabel={isHi ? 'रद्द करें' : 'Cancel'}
+        tone="danger"
+        isPending={resetPwdMutation.isPending}
+        onConfirm={() => {
+          if (resetTarget && !resetPwdMutation.isPending) {
+            resetPwdMutation.mutate(resetTarget.id);
+          }
+        }}
+        onClose={() => !resetPwdMutation.isPending && setResetTarget(null)}
+      />
     </div>
   );
 }

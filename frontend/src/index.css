@@ -20,7 +20,7 @@
   --color-surface-muted: #edf1ec;
   --color-border-subtle: #dce3dd;
 
-  --font-sans: "Inter", "Noto Sans Devanagari", system-ui, -apple-system, sans-serif;
+  --font-sans: "Inter", "Noto Sans Devanagari", "Nirmala UI", system-ui, -apple-system, sans-serif;
 }
 
 @layer base {
@@ -61,4 +61,35 @@
 .sidebar-scroll::-webkit-scrollbar-thumb {
   background-color: rgba(191, 214, 203, 0.28);
   border-radius: 9999px;
+}
+
+@page {
+  size: A4;
+  margin: 12mm;
+}
+
+@media print {
+  html,
+  body,
+  #root {
+    background: #ffffff !important;
+    min-height: auto !important;
+    overflow: visible !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .print-sheet {
+    border: none !important;
+    box-shadow: none !important;
+    border-radius: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    max-width: none !important;
+    width: 100% !important;
+  }
 }

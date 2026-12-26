@@ -19,6 +19,8 @@ export function FarmerFormBody({
   onSuccess,
   onCancel,
 }) {
+  const { lang } = useLanguage();
+  const isHi = lang === 'hi';
   const isEdit = Boolean(initialFarmer);
   const queryClient = useQueryClient();
   const [serverError, setServerError] = useState('');
@@ -91,7 +93,9 @@ export function FarmerFormBody({
         setServerError('');
         return;
       }
-      setServerError(err.message || 'Could not save farmer profile.');
+      setServerError(
+        err.message || (isHi ? 'किसान प्रोफ़ाइल सहेजी नहीं जा सकी।' : 'Could not save farmer profile.')
+      );
     },
   });
 
@@ -118,11 +122,11 @@ export function FarmerFormBody({
       <div className="grid gap-4 sm:grid-cols-2">
         <div>
           <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-brand-900/75">
-            Full Name <span className="text-red-600">*</span>
+            {isHi ? 'पूरा नाम' : 'Full Name'} <span className="text-red-600">*</span>
           </label>
           <input
             type="text"
-            placeholder="e.g. Ramesh Patidar"
+            placeholder={isHi ? 'जैसे रमेश पाटीदार' : 'e.g. Ramesh Patidar'}
             {...register('fullName')}
             className="h-11 w-full rounded-xl border border-border-subtle bg-white px-3.5 text-sm text-brand-900 placeholder:text-slate-400 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/20"
           />
@@ -133,7 +137,7 @@ export function FarmerFormBody({
 
         <div>
           <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-brand-900/75">
-            Mobile Number <span className="text-red-600">*</span>
+            {isHi ? 'मोबाइल नंबर' : 'Mobile Number'} <span className="text-red-600">*</span>
           </label>
           <div className="flex overflow-hidden rounded-xl border border-border-subtle bg-white focus-within:border-brand-600 focus-within:ring-2 focus-within:ring-brand-600/20">
             <span className="flex items-center border-r border-border-subtle bg-surface-muted px-3 text-sm font-medium text-brand-900/80">
@@ -142,7 +146,8 @@ export function FarmerFormBody({
             <input
               type="tel"
               inputMode="tel"
-              placeholder="10-digit mobile number"
+              autoComplete="tel-national"
+              placeholder={isHi ? '10 अंकों का मोबाइल नंबर' : '10-digit mobile number'}
               {...register('phone')}
               className="h-11 w-full bg-white px-3 text-sm text-brand-900 placeholder:text-slate-400 focus:outline-none"
             />
@@ -156,14 +161,20 @@ export function FarmerFormBody({
       <div className="grid gap-4 sm:grid-cols-2">
         <div>
           <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-brand-900/75">
-            Home Village <span className="text-red-600">*</span>
+            {isHi ? 'मूल गांव' : 'Home Village'} <span className="text-red-600">*</span>
           </label>
           <select
             {...register('villageId')}
             className="h-11 w-full rounded-xl border border-border-subtle bg-white px-3 text-sm text-brand-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/20"
           >
             <option value="">
-              {villagesQuery.isLoading ? 'Loading villages...' : 'Select home village'}
+              {villagesQuery.isLoading
+                ? isHi
+                  ? 'गांव लोड हो रहे हैं...'
+                  : 'Loading villages...'
+                : isHi
+                  ? 'मूल गांव चुनें'
+                  : 'Select home village'}
             </option>
             {villages.map((v) => (
               <option key={v.id} value={v.id}>
@@ -179,25 +190,27 @@ export function FarmerFormBody({
 
         <div>
           <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-brand-900/75">
-            Preferred Language
+            {isHi ? 'पसंदीदा भाषा' : 'Preferred Language'}
           </label>
           <select
             {...register('preferredLanguage')}
             className="h-11 w-full rounded-xl border border-border-subtle bg-white px-3 text-sm text-brand-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/20"
           >
-            <option value="hi">Hindi (हिन्दी)</option>
-            <option value="en">English</option>
+            <option value="hi">हिन्दी (Hindi)</option>
+            <option value="en">{isHi ? 'अंग्रेज़ी (English)' : 'English'}</option>
           </select>
         </div>
       </div>
 
       <div>
         <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-brand-900/75">
-          Shared Phone Relationship Note (Optional)
+          {isHi ? 'साझा फ़ोन संबंध नोट (वैकल्पिक)' : 'Shared Phone Relationship Note (Optional)'}
         </label>
         <input
           type="text"
-          placeholder="e.g. Shared family mobile — son's phone"
+          placeholder={
+            isHi ? 'जैसे: साझा पारिवारिक मोबाइल — बेटे का फ़ोन' : "e.g. Shared family mobile — son's phone"
+          }
           {...register('phoneOwnerNote')}
           className="h-11 w-full rounded-xl border border-border-subtle bg-white px-3.5 text-sm text-brand-900 placeholder:text-slate-400 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/20"
         />
@@ -205,11 +218,15 @@ export function FarmerFormBody({
 
       <div>
         <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-brand-900/75">
-          Internal Notes (Optional)
+          {isHi ? 'आंतरिक नोट्स (वैकल्पिक)' : 'Internal Notes (Optional)'}
         </label>
         <textarea
           rows={3}
-          placeholder="Directions, preferred call timings, or desk notes..."
+          placeholder={
+            isHi
+              ? 'दिशा-निर्देश, कॉल समय या डेस्क नोट्स...'
+              : 'Directions, preferred call timings, or desk notes...'
+          }
           {...register('notes')}
           className="w-full rounded-xl border border-border-subtle bg-white px-3.5 py-2.5 text-sm text-brand-900 placeholder:text-slate-400 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/20"
         />
@@ -222,7 +239,7 @@ export function FarmerFormBody({
           disabled={mutation.isPending}
           className="inline-flex min-h-11 items-center justify-center rounded-xl border border-border-subtle bg-white px-5 text-sm font-semibold text-brand-900 hover:bg-surface-muted disabled:opacity-60"
         >
-          Cancel
+          {isHi ? 'रद्द करें' : 'Cancel'}
         </button>
         <button
           type="submit"
@@ -234,7 +251,17 @@ export function FarmerFormBody({
           ) : (
             <Save className="h-4 w-4" aria-hidden="true" />
           )}
-          {isEdit ? 'Save changes' : duplicateMatches.length > 0 ? 'Confirm & Create' : 'Create Farmer'}
+          {isEdit
+            ? isHi
+              ? 'बदलाव सहेजें'
+              : 'Save changes'
+            : duplicateMatches.length > 0
+              ? isHi
+                ? 'पुष्टि करें और बनाएं'
+                : 'Confirm & Create'
+              : isHi
+                ? 'किसान जोड़ें'
+                : 'Create Farmer'}
         </button>
       </div>
     </form>
@@ -266,14 +293,25 @@ export default function FarmerFormPage() {
             className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-border-subtle bg-white px-3.5 text-sm font-medium text-brand-900 hover:bg-surface-muted"
           >
             <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-            Back
+            {isHi ? 'वापस' : 'Back'}
           </Link>
         }
       />
 
       <div className="rounded-2xl border border-border-subtle bg-surface-card p-6 shadow-sm">
         <FarmerFormBody
-          onSuccess={(farmer) => navigate(`/farmers/${farmer.id}`)}
+          onSuccess={(farmer) =>
+            navigate(`/farmers/${farmer.id}`, {
+              state: {
+                notice: {
+                  tone: 'success',
+                  message: isHi
+                    ? `किसान "${farmer.fullName}" सफलतापूर्वक जोड़ा गया।`
+                    : `Farmer "${farmer.fullName}" created successfully.`,
+                },
+              },
+            })
+          }
           onCancel={() => navigate('/farmers')}
         />
       </div>

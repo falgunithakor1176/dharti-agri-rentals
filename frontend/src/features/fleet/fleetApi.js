@@ -39,6 +39,13 @@ export function reactivateEquipmentRequest(id) {
   return apiRequest(`/api/equipment/${id}/reactivate`, { method: 'PATCH' });
 }
 
+export function restoreEquipmentRequest(id, reason) {
+  return apiRequest(`/api/equipment/${id}/restore`, {
+    method: 'PATCH',
+    body: { reason },
+  });
+}
+
 // Services & Versioned Rates
 export function listServicesRequest({ signal } = {}) {
   return apiRequest('/api/services', { signal });
@@ -79,4 +86,27 @@ export function addOperatorLeaveRequest(operatorId, body) {
 
 export function cancelOperatorLeaveRequest(operatorId, unavailId) {
   return apiRequest(`/api/operators/${operatorId}/unavailability/${unavailId}`, { method: 'DELETE' });
+}
+
+export function listUnlinkedOperatorUsersRequest({ search = '', page = 1, limit = 10 } = {}, { signal } = {}) {
+  const p = new URLSearchParams();
+  if (search) p.set('search', search);
+  p.set('page', String(page));
+  p.set('limit', String(limit));
+  return apiRequest(`/api/operators/unlinked-users?${p.toString()}`, { signal });
+}
+
+export function createOperatorFromUserRequest(body) {
+  return apiRequest('/api/operators/from-user', { method: 'POST', body });
+}
+
+export function linkOperatorUserRequest(operatorId, body) {
+  return apiRequest(`/api/operators/${operatorId}/link-user`, { method: 'POST', body });
+}
+
+export function unlinkOperatorUserRequest(operatorId, reason) {
+  return apiRequest(`/api/operators/${operatorId}/link-user`, {
+    method: 'DELETE',
+    body: { reason },
+  });
 }

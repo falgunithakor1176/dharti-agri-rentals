@@ -1,5 +1,5 @@
-import { lazy, Suspense } from 'react';
-import { Link } from 'react-router-dom';
+import { lazy, Suspense, useState } from 'react';
+import { Link, useLocation } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
   AlertCircle,
@@ -42,6 +42,7 @@ import {
 } from 'lucide-react';
 import PageHeader from '@/components/ui/PageHeader';
 import SummaryCard from '@/components/ui/SummaryCard';
+import NoticeBanner from '@/components/ui/NoticeBanner';
 
 const CoverageMap = lazy(() => import('@/features/masterData/components/CoverageMap'));
 
@@ -49,6 +50,8 @@ export default function HomePage() {
   const { user, hasPermission, hasRole } = useAuth();
   const { lang } = useLanguage();
   const isHi = lang === 'hi';
+  const location = useLocation();
+  const [notice, setNotice] = useState(location.state?.notice || null);
 
   const canReadUsers = hasPermission('users:read');
   const isOwnerOrManager = hasRole('OWNER') || hasRole('MANAGER');
@@ -183,6 +186,8 @@ export default function HomePage() {
           ) : null
         }
       />
+
+      <NoticeBanner notice={notice} onDismiss={() => setNotice(null)} />
 
       {hasError && (
         <div

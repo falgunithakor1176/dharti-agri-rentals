@@ -1,5 +1,5 @@
 import { withTransaction } from '../../db/pool.js';
-import { BadRequestError, ConflictError, NotFoundError } from '../../utils/errors.js';
+import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from '../../utils/errors.js';
 import { recordMasterDataAudit } from '../audit/masterDataAudit.repository.js';
 
 function makeCode(prefix) {
@@ -8,35 +8,86 @@ function makeCode(prefix) {
   return `${prefix}-${stamp}-${rand}`;
 }
 
-export function createBillingService({ db }) {
-  return {
-    async listInvoices() {
-      const { rows } = await db.query(`
-        SELECT i.*,
-               b.booking_no,
-               f.full_name AS farmer_name, f.phone AS farmer_phone,
-               v.name AS village_name,
-               s.name AS service_name,
-               vb.paid_amount, vb.balance_due
-          FROM invoices i
-          JOIN v_invoice_balance vb ON vb.invoice_id = i.id
-          JOIN bookings b ON b.id = i.booking_id
-          JOIN farmers f ON f.id = i.farmer_id
-          JOIN villages v ON v.id = f.village_id
-          JOIN rental_services s ON s.id = b.service_id
-         ORDER BY i.id DESC LIMIT 100
-      `);
+function isDeskUser(roles = []) {
+  return roles.some((r) => ['OWNER', 'MANAGER', 'STAFF'].includes(r));
+}
 
-      const { rows: summaryRows } = await db.query(`
-        SELECT
-          COALESCE(SUM(total_amount) FILTER (WHERE status = 'ISSUED'), 0)::NUMERIC(12,2) AS total_billed,
-          COALESCE(SUM(paid_amount) FILTER (WHERE status = 'ISSUED'), 0)::NUMERIC(12,2) AS total_collected,
-          COALESCE(SUM(balance_due) FILTER (WHERE status = 'ISSUED'), 0)::NUMERIC(12,2) AS total_due
-        FROM v_invoice_balance
-      `);
-      const { rows: depRows } = await db.query(`
-        SELECT COALESCE(SUM(deposit_held), 0)::NUMERIC(12,2) AS deposits_held FROM v_booking_deposit_held
-      `);
+function buildBusinessInfo(env = {}) {
+  return {
+    name: env.BUSINESS_NAME || 'Dharti Agri Rentals',
+    phone: env.BUSINESS_PHONE ? env.BUSINESS_PHONE.trim() : null,
+    address: env.BUSINESS_ADDRESS ? env.BUSINESS_ADDRESS.trim() : null,
+  };
+}
+
+async function resolveActiveFarmerIdForUser(db, userId) {
+  const { rows } = await db.query(
+    'SELECT id FROM farmers WHERE user_id = $1 AND is_active = true LIMIT 1',
+    [userId]
+  );
+  return rows[0]?.id || null;
+}
+
+export function createBillingService({ db, env = {} }) {
+  const businessInfo = buildBusinessInfo(env);
+
+  return {
+    async listInvoices(auth = null) {
+      const scopedToFarmer = Boolean(auth && !isDeskUser(auth.roles));
+      let farmerId = null;
+      if (scopedToFarmer) {
+        farmerId = await resolveActiveFarmerIdForUser(db, auth.userId);
+        if (!farmerId) {
+          return {
+            invoices: [],
+            summary: {
+              totalBilled: '0.00',
+              totalCollected: '0.00',
+              totalDue: '0.00',
+              depositsHeld: '0.00',
+            },
+          };
+        }
+      }
+
+      const params = scopedToFarmer ? [farmerId] : [];
+      const invWhere = scopedToFarmer ? 'WHERE i.farmer_id = $1' : '';
+      const balWhere = scopedToFarmer ? 'WHERE farmer_id = $1' : '';
+      const depJoin = scopedToFarmer ? 'JOIN bookings b ON b.id = v.booking_id WHERE b.farmer_id = $1' : '';
+
+      const { rows } = await db.query(
+        `SELECT i.*,
+                b.booking_no,
+                f.full_name AS farmer_name, f.phone AS farmer_phone,
+                v.name AS village_name,
+                s.name AS service_name,
+                vb.paid_amount, vb.balance_due
+           FROM invoices i
+           JOIN v_invoice_balance vb ON vb.invoice_id = i.id
+           JOIN bookings b ON b.id = i.booking_id
+           JOIN farmers f ON f.id = i.farmer_id
+           JOIN villages v ON v.id = f.village_id
+           JOIN rental_services s ON s.id = b.service_id
+           ${invWhere}
+          ORDER BY i.id DESC LIMIT 100`,
+        params
+      );
+
+      const { rows: summaryRows } = await db.query(
+        `SELECT
+           COALESCE(SUM(total_amount) FILTER (WHERE status = 'ISSUED'), 0)::NUMERIC(12,2) AS total_billed,
+           COALESCE(SUM(paid_amount) FILTER (WHERE status = 'ISSUED'), 0)::NUMERIC(12,2) AS total_collected,
+           COALESCE(SUM(balance_due) FILTER (WHERE status = 'ISSUED'), 0)::NUMERIC(12,2) AS total_due
+         FROM v_invoice_balance
+         ${balWhere}`,
+        params
+      );
+      const { rows: depRows } = await db.query(
+        `SELECT COALESCE(SUM(v.deposit_held), 0)::NUMERIC(12,2) AS deposits_held
+           FROM v_booking_deposit_held v
+           ${depJoin}`,
+        params
+      );
 
       return {
         invoices: rows.map((r) => ({
@@ -69,48 +120,87 @@ export function createBillingService({ db }) {
       };
     },
 
-    async getInvoiceById(id) {
+    async getInvoiceById(id, auth = null) {
       const { rows } = await db.query(
-        `SELECT i.*, b.booking_no, f.full_name AS farmer_name, f.phone AS farmer_phone,
-                v.name AS village_name, s.name AS service_name, vb.paid_amount, vb.balance_due
+        `SELECT i.*,
+                b.booking_no, b.requested_at AS booking_requested_at, b.preferred_date,
+                f.user_id AS farmer_user_id, f.is_active AS farmer_is_active,
+                f.full_name AS farmer_name, f.phone AS farmer_phone,
+                v.name AS village_name, v.block_name AS village_block_name, v.district AS village_district,
+                fl.field_name, fl.area_acres AS field_area_acres,
+                s.name AS service_name, s.billing_unit,
+                vb.paid_amount, vb.balance_due,
+                COALESCE(vdh.deposit_held, 0)::NUMERIC(12,2) AS deposit_held
            FROM invoices i
            JOIN v_invoice_balance vb ON vb.invoice_id = i.id
            JOIN bookings b ON b.id = i.booking_id
+           LEFT JOIN v_booking_deposit_held vdh ON vdh.booking_id = i.booking_id
            JOIN farmers f ON f.id = i.farmer_id
            JOIN villages v ON v.id = f.village_id
+           LEFT JOIN fields fl ON fl.id = b.field_id
            JOIN rental_services s ON s.id = b.service_id
           WHERE i.id = $1`,
         [id]
       );
       if (rows.length === 0) throw new NotFoundError('Invoice not found', 'INVOICE_NOT_FOUND');
-
-      const [{ rows: lines }, { rows: payments }] = await Promise.all([
-        db.query('SELECT * FROM invoice_lines WHERE invoice_id = $1 ORDER BY id ASC', [id]),
-        db.query('SELECT * FROM payments WHERE invoice_id = $1 ORDER BY paid_at DESC', [id]),
-      ]);
-
       const r = rows[0];
+
+      if (auth && !isDeskUser(auth.roles)) {
+        if (!r.farmer_is_active || String(r.farmer_user_id) !== String(auth.userId)) {
+          throw new ForbiddenError('You do not have permission to view this invoice.', 'INVOICE_ACCESS_DENIED');
+        }
+      }
+
+      const { rows: lines } = await db.query(
+        `SELECT id, job_id, line_type, description, quantity, unit, unit_rate, amount
+           FROM invoice_lines
+          WHERE invoice_id = $1 AND is_void = false
+          ORDER BY id ASC`,
+        [id]
+      );
+      const { rows: payments } = await db.query(
+        `SELECT p.id, p.receipt_no, p.payment_kind, p.method, p.amount, p.reference_no, p.paid_at,
+                u.full_name AS recorded_by_name
+           FROM payments p
+           LEFT JOIN users u ON u.id = p.received_by
+          WHERE p.invoice_id = $1 AND p.payment_kind = 'INVOICE_PAYMENT'
+          ORDER BY p.paid_at ASC, p.id ASC`,
+        [id]
+      );
+
       return {
+        business: businessInfo,
         id: String(r.id),
         invoiceNo: r.invoice_no,
         bookingId: String(r.booking_id),
         bookingNo: r.booking_no,
+        bookingRequestedAt: r.booking_requested_at,
+        preferredDate: r.preferred_date,
         farmerId: String(r.farmer_id),
         farmerName: r.farmer_name,
         farmerPhone: r.farmer_phone,
         villageName: r.village_name,
+        villageBlockName: r.village_block_name || null,
+        villageDistrict: r.village_district || null,
+        fieldName: r.field_name || null,
+        fieldAreaAcres: r.field_area_acres || null,
         serviceName: r.service_name,
+        billingUnit: r.billing_unit,
         status: r.status,
         issuedAt: r.issued_at,
+        createdAt: r.created_at,
         subtotal: r.subtotal,
         taxRate: r.tax_rate,
         taxAmount: r.tax_amount,
         totalAmount: r.total_amount,
         paidAmount: r.paid_amount,
         balanceDue: r.balance_due,
+        depositHeld: r.deposit_held,
         dueDate: r.due_date,
+        notes: r.notes || null,
         lines: lines.map((l) => ({
           id: String(l.id),
+          jobId: l.job_id ? String(l.job_id) : null,
           lineType: l.line_type,
           description: l.description,
           quantity: l.quantity,
@@ -121,10 +211,13 @@ export function createBillingService({ db }) {
         payments: payments.map((p) => ({
           id: String(p.id),
           receiptNo: p.receipt_no,
+          paymentKind: p.payment_kind,
           method: p.method,
           amount: p.amount,
-          referenceNo: p.reference_no,
+          referenceNo: p.reference_no || null,
+          verificationStatus: p.method === 'UPI' ? 'MANUAL_ENTRY' : 'CASH_RECORDED',
           paidAt: p.paid_at,
+          recordedByName: p.recorded_by_name || null,
         })),
       };
     },
@@ -220,16 +313,30 @@ export function createBillingService({ db }) {
       }, db).then((invId) => this.getInvoiceById(invId));
     },
 
-    async listPayments() {
-      const { rows } = await db.query(`
-        SELECT p.*, f.full_name AS farmer_name, i.invoice_no, b.booking_no
-          FROM payments p
-          JOIN farmers f ON f.id = p.farmer_id
-          LEFT JOIN invoices i ON i.id = p.invoice_id
-          LEFT JOIN bookings b ON b.id = p.booking_id
-         ORDER BY p.paid_at DESC, p.id DESC
-         LIMIT 100
-      `);
+    async listPayments(auth = null) {
+      const scopedToFarmer = Boolean(auth && !isDeskUser(auth.roles));
+      let farmerId = null;
+      if (scopedToFarmer) {
+        farmerId = await resolveActiveFarmerIdForUser(db, auth.userId);
+        if (!farmerId) return [];
+      }
+
+      const params = scopedToFarmer ? [farmerId] : [];
+      const whereSql = scopedToFarmer ? 'WHERE p.farmer_id = $1' : '';
+
+      const { rows } = await db.query(
+        `SELECT p.*, f.full_name AS farmer_name, i.invoice_no, b.booking_no,
+                u.full_name AS recorded_by_name
+           FROM payments p
+           JOIN farmers f ON f.id = p.farmer_id
+           LEFT JOIN invoices i ON i.id = p.invoice_id
+           LEFT JOIN bookings b ON b.id = p.booking_id
+           LEFT JOIN users u ON u.id = p.received_by
+           ${whereSql}
+          ORDER BY p.paid_at DESC, p.id DESC
+          LIMIT 100`,
+        params
+      );
       return rows.map((p) => ({
         id: String(p.id),
         receiptNo: p.receipt_no,
@@ -241,11 +348,81 @@ export function createBillingService({ db }) {
         bookingNo: p.booking_no || null,
         paymentKind: p.payment_kind,
         method: p.method,
+        verificationStatus: p.method === 'UPI' ? 'MANUAL_ENTRY' : 'CASH_RECORDED',
         amount: p.amount,
-        referenceNo: p.reference_no,
+        referenceNo: p.reference_no || null,
         paidAt: p.paid_at,
-        notes: p.notes,
+        notes: p.notes || null,
+        recordedByName: p.recorded_by_name || null,
       }));
+    },
+
+    async getPaymentById(id, auth = null) {
+      const { rows } = await db.query(
+        `SELECT p.*,
+                f.user_id AS farmer_user_id, f.is_active AS farmer_is_active,
+                f.full_name AS farmer_name, f.phone AS farmer_phone,
+                v.name AS village_name, v.block_name AS village_block_name, v.district AS village_district,
+                i.invoice_no, i.status AS invoice_status, i.total_amount AS invoice_total,
+                vb.paid_amount AS current_paid_amount, vb.balance_due AS current_balance_due,
+                b.booking_no, s.name AS service_name,
+                COALESCE(vdh.deposit_held, 0)::NUMERIC(12,2) AS current_deposit_held,
+                u.full_name AS recorded_by_name
+           FROM payments p
+           JOIN farmers f ON f.id = p.farmer_id
+           JOIN villages v ON v.id = f.village_id
+           LEFT JOIN invoices i ON i.id = p.invoice_id
+           LEFT JOIN v_invoice_balance vb ON vb.invoice_id = p.invoice_id
+           LEFT JOIN bookings b ON b.id = COALESCE(p.booking_id, i.booking_id)
+           LEFT JOIN rental_services s ON s.id = b.service_id
+           LEFT JOIN v_booking_deposit_held vdh ON vdh.booking_id = COALESCE(p.booking_id, i.booking_id)
+           LEFT JOIN users u ON u.id = p.received_by
+          WHERE p.id = $1`,
+        [id]
+      );
+      if (rows.length === 0) throw new NotFoundError('Payment receipt not found', 'RECEIPT_NOT_FOUND');
+      const p = rows[0];
+
+      if (auth && !isDeskUser(auth.roles)) {
+        if (!p.farmer_is_active || String(p.farmer_user_id) !== String(auth.userId)) {
+          throw new ForbiddenError('You do not have permission to view this payment receipt.', 'RECEIPT_ACCESS_DENIED');
+        }
+      }
+
+      return {
+        business: businessInfo,
+        id: String(p.id),
+        receiptNo: p.receipt_no,
+        paymentKind: p.payment_kind,
+        method: p.method,
+        verificationStatus: p.method === 'UPI' ? 'MANUAL_ENTRY' : 'CASH_RECORDED',
+        amount: p.amount,
+        referenceNo: p.reference_no || null,
+        paidAt: p.paid_at,
+        notes: p.notes || null,
+        recordedByName: p.recorded_by_name || null,
+        farmerId: String(p.farmer_id),
+        farmerName: p.farmer_name,
+        farmerPhone: p.farmer_phone,
+        villageName: p.village_name,
+        villageBlockName: p.village_block_name || null,
+        villageDistrict: p.village_district || null,
+        invoiceId: p.invoice_id ? String(p.invoice_id) : null,
+        invoiceNo: p.invoice_no || null,
+        invoiceStatus: p.invoice_status || null,
+        invoiceTotal: p.invoice_total || null,
+        // Current live balances only — historical balance at payment time is NOT stored/invented.
+        currentPaidAmount: p.invoice_id ? p.current_paid_amount : null,
+        currentBalanceDue: p.invoice_id ? p.current_balance_due : null,
+        historicalBalanceSnapshot: null,
+        bookingId: p.booking_id ? String(p.booking_id) : null,
+        bookingNo: p.booking_no || null,
+        serviceName: p.service_name || null,
+        currentDepositHeld:
+          p.payment_kind === 'DEPOSIT_RECEIVED' || p.payment_kind === 'DEPOSIT_REFUND'
+            ? p.current_deposit_held
+            : null,
+      };
     },
 
     async recordPayment(data, actorUserId) {

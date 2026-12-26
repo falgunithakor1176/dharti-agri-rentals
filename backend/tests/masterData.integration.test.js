@@ -680,6 +680,53 @@ describe('Module 02A — Villages, Farmers & Fields integration (dharti_agri_tes
     expect(page1.body.farmers).toHaveLength(2);
     expect(page1.body.pagination.total).toBeGreaterThanOrEqual(5);
 
+    // Partial phone digit search (6 digits) matches phone fragments instead of ID-only lookup
+    const partialPhone = await request(app)
+      .get('/api/farmers?search=9900000&page=1&limit=10')
+      .set('Authorization', `Bearer ${staff.token}`);
+    expect(partialPhone.status).toBe(200);
+    expect(partialPhone.body.pagination.total).toBeGreaterThanOrEqual(5);
+
+    const suffixPhone = await request(app)
+      .get('/api/farmers?search=000771&page=1&limit=10')
+      .set('Authorization', `Bearer ${staff.token}`);
+    expect(suffixPhone.status).toBe(200);
+    expect(suffixPhone.body.farmers.some((f) => f.phone === '+919900000771')).toBe(true);
+
+    // Explicit #ID search returns exact matching farmer
+    const byId = await request(app)
+      .get(`/api/farmers?search=%23${offlineFarmer1.id}&page=1&limit=10`)
+      .set('Authorization', `Bearer ${staff.token}`);
+    expect(byId.status).toBe(200);
+    expect(byId.body.farmers).toHaveLength(1);
+    expect(byId.body.farmers[0].id).toBe(offlineFarmer1.id);
+
+    // BUG-14 verification: deactivated farmer rejects linking & field creation with 409
+    const deactRes = await request(app)
+      .patch(`/api/farmers/${offlineFarmer1.id}/deactivate`)
+      .set('Authorization', `Bearer ${staff.token}`)
+      .send({ reason: 'Moved away' });
+    expect(deactRes.status).toBe(200);
+
+    const linkInactive = await request(app)
+      .post(`/api/farmers/${offlineFarmer1.id}/link-user`)
+      .set('Authorization', `Bearer ${staff.token}`)
+      .send({ userId: farmerUser1.user.id });
+    expect(linkInactive.status).toBe(409);
+    expect(linkInactive.body.error.code).toBe('ENTITY_DEACTIVATED');
+
+    const fieldInactive = await request(app)
+      .post(`/api/farmers/${offlineFarmer1.id}/fields`)
+      .set('Authorization', `Bearer ${staff.token}`)
+      .send({
+        fieldName: 'Blocked Plot',
+        villageId: sanwerVillage.id,
+        areaValue: '2.000',
+        areaUnit: 'ACRE',
+      });
+    expect(fieldInactive.status).toBe(409);
+    expect(fieldInactive.body.error.code).toBe('ENTITY_DEACTIVATED');
+
     // Append-only trigger rejects UPDATE and DELETE
     await expect(db.query(`DELETE FROM master_data_audit_logs`)).rejects.toThrow(/append-only/);
     await expect(
@@ -687,7 +734,7 @@ describe('Module 02A — Villages, Farmers & Fields integration (dharti_agri_tes
     ).rejects.toThrow(/append-only/);
 
     const { rows: auditRows } = await db.query(
-      `SELECT DISTINCT action FROM master_data_audit_logs`
+      `SELECT action, changes FROM master_data_audit_logs`
     );
     const actions = new Set(auditRows.map((r) => r.action));
     expect(actions.has('VILLAGE_FACTOR_UPDATED')).toBe(true);
@@ -695,5 +742,12 @@ describe('Module 02A — Villages, Farmers & Fields integration (dharti_agri_tes
     expect(actions.has('FARMER_LINKED_USER')).toBe(true);
     expect(actions.has('FARMER_UNLINKED_USER')).toBe(true);
     expect(actions.has('FIELD_CREATED')).toBe(true);
+
+    // Verify FARMER_UPDATED audit logs meaningful fields including notes, phoneOwnerNote & preferredLanguage
+    const farmerUpdateAudit = auditRows.find((r) => r.action === 'FARMER_UPDATED');
+    expect(farmerUpdateAudit).toBeTruthy();
+    expect(farmerUpdateAudit.changes.after).toHaveProperty('notes');
+    expect(farmerUpdateAudit.changes.after).toHaveProperty('phoneOwnerNote');
+    expect(farmerUpdateAudit.changes.after).toHaveProperty('preferredLanguage');
   });
 });

@@ -9,6 +9,8 @@ function makeCode(prefix) {
   return `${prefix}-${stamp}-${rand}`;
 }
 
+const PAST_SLOT_GRACE_MS = 15 * 60_000;
+
 export function createBookingsService({ db }) {
   async function attachBookingDetails(client, bookingRows) {
     if (bookingRows.length === 0) return [];
@@ -45,7 +47,7 @@ export function createBookingsService({ db }) {
           [slotIds]
         );
       const { rows: opRows } = await client.query(
-          `SELECT oa.slot_id, o.id, o.full_name, o.phone
+          `SELECT oa.slot_id, o.id, o.full_name, o.phone, o.user_id
              FROM operator_assignments oa
              JOIN operators o ON o.id = oa.operator_id
             WHERE oa.slot_id = ANY($1::bigint[]) AND oa.status IN ('ACTIVE', 'RELEASED')`,
@@ -70,7 +72,12 @@ export function createBookingsService({ db }) {
         });
       }
       for (const r of opRows) {
-        opBySlot.set(String(r.slot_id), { id: String(r.id), fullName: r.full_name, phone: r.phone });
+        opBySlot.set(String(r.slot_id), {
+          id: String(r.id),
+          fullName: r.full_name,
+          phone: r.phone,
+          hasLogin: Boolean(r.user_id),
+        });
       }
       for (const r of jobRows) {
         jobBySlot.set(String(r.slot_id), {
@@ -122,6 +129,7 @@ export function createBookingsService({ db }) {
               endAt: slot.end_at,
               travelBufferMins: slot.travel_buffer_mins,
               status: slot.status,
+              isHistoricalEntry: Boolean(slot.is_historical_entry),
               equipment: equipBySlot.get(String(slot.id)) || [],
               operator: opBySlot.get(String(slot.id)) || null,
               job: jobBySlot.get(String(slot.id)) || null,
@@ -147,10 +155,27 @@ export function createBookingsService({ db }) {
       JOIN rental_rates rr ON rr.id = b.rate_id
   `;
 
-  async function allocateOnClient(client, booking, { startAt, endAt, travelBufferMins, equipmentIds, operatorId, reason, actorUserId, replacesSlotId = null }) {
+  async function allocateOnClient(client, booking, { startAt, endAt, travelBufferMins, equipmentIds, operatorId, reason, allowPast = false, actorUserId, replacesSlotId = null }) {
     const startMs = new Date(startAt).getTime();
     const endMs = new Date(endAt).getTime();
     const bufferedEnd = new Date(endMs + travelBufferMins * 60_000).toISOString();
+
+    const isPastSlot = startMs < Date.now() - PAST_SLOT_GRACE_MS;
+    if (isPastSlot && !allowPast) {
+      throw new BadRequestError(
+        'Cannot schedule a booking in the past. Enable historical entry with a reason if backfilling a completed paper record.',
+        undefined,
+        'SLOT_IN_PAST'
+      );
+    }
+    if (isPastSlot && (!reason || reason.trim().length < 3)) {
+      throw new BadRequestError(
+        'A reason (min 3 characters) is required for historical/past scheduling.',
+        undefined,
+        'REASON_REQUIRED'
+      );
+    }
+    const isHistoricalEntry = Boolean(isPastSlot && allowPast);
 
     // Load required categories for this service
     const { rows: reqs } = await client.query(
@@ -240,10 +265,10 @@ export function createBookingsService({ db }) {
 
     const { rows: slotRows } = await client.query(
       `INSERT INTO schedule_slots
-         (booking_id, start_at, end_at, travel_buffer_mins, status, replaces_slot_id, reschedule_reason, created_by)
-       VALUES ($1, $2::timestamptz, $3::timestamptz, $4, 'ACTIVE', $5, $6, $7)
+         (booking_id, start_at, end_at, travel_buffer_mins, status, is_historical_entry, replaces_slot_id, reschedule_reason, created_by)
+       VALUES ($1, $2::timestamptz, $3::timestamptz, $4, 'ACTIVE', $5, $6, $7, $8)
        RETURNING id`,
-      [booking.id, new Date(startMs).toISOString(), new Date(endMs).toISOString(), travelBufferMins, replacesSlotId, reason ?? null, actorUserId]
+      [booking.id, new Date(startMs).toISOString(), new Date(endMs).toISOString(), travelBufferMins, isHistoricalEntry, replacesSlotId, reason ?? null, actorUserId]
     );
     const slotId = slotRows[0].id;
 
@@ -361,14 +386,25 @@ export function createBookingsService({ db }) {
     },
 
     async getOperatorAssignments(userId) {
-      const { rows: opRows } = await db.query('SELECT id FROM operators WHERE user_id = $1', [userId]);
+      const { rows: opRows } = await db.query(
+        `SELECT id FROM operators
+          WHERE user_id = $1
+            AND is_active = true
+            AND employment_status <> 'INACTIVE'`,
+        [userId]
+      );
       if (opRows.length === 0) return { bookings: [] };
       const { rows } = await db.query(
         `${BASE_SELECT}
          WHERE EXISTS (
            SELECT 1 FROM schedule_slots ss
            JOIN operator_assignments oa ON oa.slot_id = ss.id
-           WHERE ss.booking_id = b.id AND oa.operator_id = $1 AND ss.status IN ('ACTIVE', 'COMPLETED')
+           WHERE ss.booking_id = b.id
+             AND oa.operator_id = $1
+             AND (
+               (ss.status = 'ACTIVE' AND oa.status = 'ACTIVE')
+               OR (ss.status = 'COMPLETED' AND oa.status IN ('ACTIVE', 'RELEASED'))
+             )
          )
          ORDER BY b.created_at DESC LIMIT 100`,
         [opRows[0].id]
@@ -390,7 +426,7 @@ export function createBookingsService({ db }) {
       return { ...dto, history: hist };
     },
 
-    async getAvailableResources({ serviceId, startAt, endAt, travelBufferMins = 30 }) {
+    async getAvailableResources({ serviceId, startAt, endAt, travelBufferMins = 30, excludeSlotId = null }) {
       const bufferedEnd = new Date(new Date(endAt).getTime() + travelBufferMins * 60_000).toISOString();
       const startIso = new Date(startAt).toISOString();
 
@@ -408,12 +444,13 @@ export function createBookingsService({ db }) {
                 EXISTS (
                   SELECT 1 FROM equipment_assignments ea
                    WHERE ea.equipment_id = e.id AND ea.status = 'ACTIVE'
+                     AND ($4::bigint IS NULL OR ea.slot_id <> $4::bigint)
                      AND tstzrange(ea.start_at, ea.end_at, '[)') && tstzrange($2::timestamptz, $3::timestamptz, '[)')
                 ) AS has_conflict
            FROM equipment e
           WHERE e.category_id = ANY($1::bigint[]) AND e.is_active = true
           ORDER BY e.category_id, e.asset_code`,
-        [catIds, startIso, bufferedEnd]
+        [catIds, startIso, bufferedEnd, excludeSlotId]
       );
 
       const { rows: operators } = await db.query(
@@ -421,6 +458,7 @@ export function createBookingsService({ db }) {
                 EXISTS (
                   SELECT 1 FROM operator_assignments oa
                    WHERE oa.operator_id = o.id AND oa.status = 'ACTIVE'
+                     AND ($4::bigint IS NULL OR oa.slot_id <> $4::bigint)
                      AND tstzrange(oa.start_at, oa.end_at, '[)') && tstzrange($2::timestamptz, $3::timestamptz, '[)')
                 ) AS has_assignment_conflict,
                 EXISTS (
@@ -437,7 +475,7 @@ export function createBookingsService({ db }) {
                )
             )
           ORDER BY lower(o.full_name)`,
-        [catIds, startIso, bufferedEnd]
+        [catIds, startIso, bufferedEnd, excludeSlotId]
       );
 
       return {
@@ -583,6 +621,13 @@ export function createBookingsService({ db }) {
           action: 'BOOKING_SCHEDULED',
           actorUserId,
           reason: payload.reason ?? null,
+          changes: {
+            after: {
+              startAt: payload.startAt,
+              endAt: payload.endAt,
+              isHistoricalEntry: Boolean(payload.allowPast && new Date(payload.startAt).getTime() < Date.now() - PAST_SLOT_GRACE_MS),
+            },
+          },
         });
 
         const { rows: full } = await client.query(`${BASE_SELECT} WHERE b.id = $1`, [bookingId]);
@@ -617,6 +662,20 @@ export function createBookingsService({ db }) {
            VALUES ($1, 'SCHEDULED', 'SCHEDULED', 'BOOKING_RESCHEDULED', $2, $3)`,
           [bookingId, payload.reason ?? 'Rescheduled', actorUserId]
         );
+        await recordMasterDataAudit(client, {
+          entityType: 'SCHEDULE',
+          entityId: bookingId,
+          action: 'BOOKING_RESCHEDULED',
+          actorUserId,
+          reason: payload.reason ?? 'Rescheduled',
+          changes: {
+            after: {
+              startAt: payload.startAt,
+              endAt: payload.endAt,
+              isHistoricalEntry: Boolean(payload.allowPast && new Date(payload.startAt).getTime() < Date.now() - PAST_SLOT_GRACE_MS),
+            },
+          },
+        });
 
         const { rows: full } = await client.query(`${BASE_SELECT} WHERE b.id = $1`, [bookingId]);
         const [dto] = await attachBookingDetails(client, full);

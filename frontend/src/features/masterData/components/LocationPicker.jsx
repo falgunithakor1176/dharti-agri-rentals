@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Crosshair, Loader2, MapPin, Trash2 } from 'lucide-react';
+import { useLanguage } from '@/i18n/LanguageContext';
 
 export default function LocationPicker({
   latitude,
@@ -10,6 +11,8 @@ export default function LocationPicker({
   showSource = true,
   errors = {},
 }) {
+  const { lang } = useLanguage();
+  const isHi = lang === 'hi';
   const [locating, setLocating] = useState(false);
   const [geoMessage, setGeoMessage] = useState('');
 
@@ -18,7 +21,11 @@ export default function LocationPicker({
   function handleUseCurrentLocation() {
     setGeoMessage('');
     if (!navigator.geolocation) {
-      setGeoMessage('Browser geolocation is not supported on this device. Enter coordinates manually or leave blank.');
+      setGeoMessage(
+        isHi
+          ? 'इस डिवाइस पर ब्राउज़र लोकेशन उपलब्ध नहीं है। मैन्युअल निर्देशांक दर्ज करें या खाली छोड़ दें।'
+          : 'Browser geolocation is not supported on this device. Enter coordinates manually or leave blank.'
+      );
       return;
     }
     setLocating(true);
@@ -33,15 +40,25 @@ export default function LocationPicker({
           locationSource: 'DEVICE_GPS',
         });
         setGeoMessage(
-          `Captured current device position (±${Math.round(pos.coords.accuracy || 0)}m). Verify it matches the actual field.`
+          isHi
+            ? `वर्तमान स्थान दर्ज हुआ (±${Math.round(pos.coords.accuracy || 0)}मी)। कृपया जांच लें कि यह वास्तविक खेत से मेल खाता है।`
+            : `Captured current device position (±${Math.round(pos.coords.accuracy || 0)}m). Verify it matches the actual field.`
         );
       },
       (err) => {
         setLocating(false);
         if (err.code === err.PERMISSION_DENIED) {
-          setGeoMessage('Location permission denied. You can enter coordinates manually or leave blank.');
+          setGeoMessage(
+            isHi
+              ? 'लोकेशन अनुमति अस्वीकार की गई। मैन्युअल निर्देशांक दर्ज करें या खाली छोड़ दें।'
+              : 'Location permission denied. You can enter coordinates manually or leave blank.'
+          );
         } else {
-          setGeoMessage('Could not determine device location. Enter coordinates manually or leave blank.');
+          setGeoMessage(
+            isHi
+              ? 'डिवाइस स्थान प्राप्त नहीं हो सका। मैन्युअल निर्देशांक दर्ज करें या खाली छोड़ दें।'
+              : 'Could not determine device location. Enter coordinates manually or leave blank.'
+          );
         }
       },
       { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
@@ -63,7 +80,7 @@ export default function LocationPicker({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-brand-900/75">
           <MapPin className="h-3.5 w-3.5 text-brand-600" aria-hidden="true" />
-          <span>Optional GPS Location</span>
+          <span>{isHi ? 'वैकल्पिक GPS स्थान' : 'Optional GPS Location'}</span>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <button
@@ -77,7 +94,7 @@ export default function LocationPicker({
             ) : (
               <Crosshair className="h-3.5 w-3.5" aria-hidden="true" />
             )}
-            Use current location
+            {isHi ? 'वर्तमान स्थान उपयोग करें' : 'Use current location'}
           </button>
           {hasCoords && (
             <button
@@ -86,20 +103,23 @@ export default function LocationPicker({
               className="inline-flex min-h-9 items-center gap-1 rounded-lg border border-border-subtle bg-white px-2.5 text-xs font-medium text-red-700 hover:bg-red-50"
             >
               <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-              Clear
+              {isHi ? 'हटाएं' : 'Clear'}
             </button>
           )}
         </div>
       </div>
 
       <p className="text-[11px] leading-relaxed text-brand-900/60">
-        GPS is optional. Only capture device GPS when standing at the field or village center; leave
-        blank if unknown.
+        {isHi
+          ? 'GPS वैकल्पिक है। खेत या गांव के केंद्र पर होने पर ही डिवाइस GPS लें; अज्ञात होने पर खाली छोड़ दें।'
+          : 'GPS is optional. Only capture device GPS when standing at the field or village center; leave blank if unknown.'}
       </p>
 
       <div className="grid gap-3 sm:grid-cols-2">
         <div>
-          <label className="mb-1 block text-xs font-medium text-brand-900/80">Latitude</label>
+          <label className="mb-1 block text-xs font-medium text-brand-900/80">
+            {isHi ? 'अक्षांश (Latitude)' : 'Latitude'}
+          </label>
           <input
             type="text"
             inputMode="decimal"
@@ -123,7 +143,9 @@ export default function LocationPicker({
         </div>
 
         <div>
-          <label className="mb-1 block text-xs font-medium text-brand-900/80">Longitude</label>
+          <label className="mb-1 block text-xs font-medium text-brand-900/80">
+            {isHi ? 'देशांतर (Longitude)' : 'Longitude'}
+          </label>
           <input
             type="text"
             inputMode="decimal"
@@ -151,7 +173,7 @@ export default function LocationPicker({
         <div className="grid gap-3 sm:grid-cols-2">
           <div>
             <label className="mb-1 block text-xs font-medium text-brand-900/80">
-              Location source
+              {isHi ? 'लोकेशन स्रोत' : 'Location source'}
             </label>
             <select
               value={locationSource}
@@ -160,10 +182,10 @@ export default function LocationPicker({
               }
               className="h-10 w-full rounded-xl border border-border-subtle bg-white px-3 text-sm text-brand-900 focus:border-brand-600 focus:outline-none"
             >
-              <option value="">Select source...</option>
-              <option value="DEVICE_GPS">Device GPS</option>
-              <option value="MAP_PIN">Map Pin</option>
-              <option value="MANUAL_ENTRY">Manual Entry</option>
+              <option value="">{isHi ? 'स्रोत चुनें...' : 'Select source...'}</option>
+              <option value="DEVICE_GPS">{isHi ? 'डिवाइस GPS' : 'Device GPS'}</option>
+              <option value="MAP_PIN">{isHi ? 'नक्शा पिन' : 'Map Pin'}</option>
+              <option value="MANUAL_ENTRY">{isHi ? 'मैन्युअल प्रविष्टि' : 'Manual Entry'}</option>
             </select>
             {errors.locationSource?.message && (
               <p className="mt-1 text-xs font-medium text-red-600">
@@ -173,7 +195,7 @@ export default function LocationPicker({
           </div>
           <div>
             <label className="mb-1 block text-xs font-medium text-brand-900/80">
-              Accuracy (meters, optional)
+              {isHi ? 'सटीकता (मीटर, वैकल्पिक)' : 'Accuracy (meters, optional)'}
             </label>
             <input
               type="text"

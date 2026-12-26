@@ -273,7 +273,7 @@ export async function seedMasterData(pool, { totalFarmersTarget = 1200, linkedDe
         const source = hasGps ? sources[(i + f) % sources.length] : null;
         const accuracy = source === 'DEVICE_GPS' ? String(6 + ((i * 7) % 140)) : null;
 
-        await client.query(
+        const fieldRes = await client.query(
           `INSERT INTO fields
              (farmer_id, village_id, field_name, area_value, area_unit, acre_per_bigha_used,
               landmark, soil_type, latitude, longitude, location_accuracy_m, location_source,
@@ -297,7 +297,7 @@ export async function seedMasterData(pool, { totalFarmersTarget = 1200, linkedDe
             ownerId,
           ]
         );
-        fieldsCreated += 1;
+        fieldsCreated += fieldRes.rowCount || 0;
       }
     }
 

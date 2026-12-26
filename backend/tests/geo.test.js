@@ -12,6 +12,7 @@ import {
 } from '../src/utils/geo.js';
 import { createVillageSchema } from '../src/modules/villages/villages.schemas.js';
 import { createFieldSchema } from '../src/modules/fields/fields.schemas.js';
+import { areDecimalsEqual as frontendAreDecimalsEqual } from '../../frontend/src/lib/decimal.js';
 
 describe('geo & decimal utilities', () => {
   it('converts blank/whitespace strings to null and never coerces to 0', () => {
@@ -125,5 +126,20 @@ describe('geo & decimal utilities', () => {
     expect(areDecimalsEqual(null, undefined)).toBe(true);
     expect(areDecimalsEqual('22.977000', '22.977001')).toBe(false);
     expect(areDecimalsEqual('22.977000', null)).toBe(false);
+  });
+
+  it('keeps frontend decimal equality helper aligned with backend for field snapshots (BUG-04)', () => {
+    for (const [a, b, expected] of [
+      ['12', '12.0', true],
+      ['12', '12.000', true],
+      ['012.00', '12.000', true],
+      ['12.000', '12.001', false],
+      ['0', '-0.0', true],
+      ['', null, true],
+      ['12.50', '12.5', true],
+    ]) {
+      expect(frontendAreDecimalsEqual(a, b)).toBe(expected);
+      expect(areDecimalsEqual(a, b)).toBe(expected);
+    }
   });
 });

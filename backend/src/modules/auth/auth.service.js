@@ -58,43 +58,53 @@ export function createAuthService({ db, env }) {
     }) {
       const passwordHash = await hashPassword(password, env.BCRYPT_ROUNDS);
 
-      return withTransaction(async (client) => {
-        const existing = await findUserByPhone(client, phone);
-        if (existing) {
+      try {
+        return await withTransaction(async (client) => {
+          const existing = await findUserByPhone(client, phone);
+          if (existing) {
+            throw new ConflictError(
+              'An account with this mobile number already exists. Please sign in or contact Dharti staff.',
+              'PHONE_ALREADY_REGISTERED'
+            );
+          }
+
+          const created = await createFarmerUser(client, {
+            fullName,
+            phone,
+            villageName,
+            passwordHash,
+            preferredLanguage,
+          });
+
+          await recordAuthAudit(client, {
+            eventType: 'FARMER_REGISTERED',
+            actorUserId: created.id,
+            targetUserId: created.id,
+            ipAddress,
+            userAgent,
+            metadata: { role: 'FARMER', villageName, identityLinked: false },
+          });
+
+          return {
+            id: String(created.id),
+            fullName: created.full_name,
+            phone: created.phone,
+            villageName: created.village_name,
+            preferredLanguage: created.preferred_language,
+            verificationStatus: created.verification_status,
+            verifiedAt: created.verified_at || null,
+            roles: ['FARMER'],
+          };
+        }, db);
+      } catch (err) {
+        if (err?.code === '23505' && err?.constraint === 'users_phone_key') {
           throw new ConflictError(
             'An account with this mobile number already exists. Please sign in or contact Dharti staff.',
             'PHONE_ALREADY_REGISTERED'
           );
         }
-
-        const created = await createFarmerUser(client, {
-          fullName,
-          phone,
-          villageName,
-          passwordHash,
-          preferredLanguage,
-        });
-
-        await recordAuthAudit(client, {
-          eventType: 'FARMER_REGISTERED',
-          actorUserId: created.id,
-          targetUserId: created.id,
-          ipAddress,
-          userAgent,
-          metadata: { role: 'FARMER', villageName, identityLinked: false },
-        });
-
-        return {
-          id: String(created.id),
-          fullName: created.full_name,
-          phone: created.phone,
-          villageName: created.village_name,
-          preferredLanguage: created.preferred_language,
-          verificationStatus: created.verification_status,
-          verifiedAt: created.verified_at || null,
-          roles: ['FARMER'],
-        };
-      }, db);
+        throw err;
+      }
     },
 
     async login({ phone, password, deviceLabel = null, ipAddress = null, userAgent = null }) {

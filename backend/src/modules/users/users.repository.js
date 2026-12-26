@@ -22,8 +22,8 @@ export function classifyUserSearch(rawSearch) {
     return { kind: 'none' };
   }
 
-  // Explicit "#123" ID syntax or short pure digits (1..9 digits) -> exact PK lookup
-  if (/^#\d+$/.test(trimmed) || /^\d{1,9}$/.test(trimmed)) {
+  // Explicit "#123" ID syntax or very short pure digits (1..3 digits) -> exact PK lookup
+  if (/^#\d+$/.test(trimmed) || /^\d{1,3}$/.test(trimmed)) {
     const idDigits = trimmed.replace('#', '');
     return { kind: 'id', id: idDigits };
   }
@@ -38,7 +38,12 @@ export function classifyUserSearch(rawSearch) {
     }
   }
 
-  // Partial phone digits (e.g., "+919200" or "92000") -> text/phone substring
+  // 4..9 pure digits (e.g., "930000" or "9200000"): match partial phone OR exact numeric ID
+  if (/^\d{4,9}$/.test(trimmed)) {
+    return { kind: 'phone_partial', id: trimmed, pattern: `%${escapeLikePattern(trimmed)}%` };
+  }
+
+  // Partial phone digits (e.g., "+919200" or "92000-0") -> phone substring
   if (/^\+?[\d\s\-()]+$/.test(trimmed)) {
     const compact = trimmed.replace(/[\s\-()]/g, '');
     return { kind: 'phone_partial', pattern: `%${escapeLikePattern(compact)}%` };
@@ -82,8 +87,13 @@ export async function listUsers(
     params.push(classified.phone);
     conditions.push(`u.phone = $${params.length}`);
   } else if (classified.kind === 'phone_partial') {
-    params.push(classified.pattern);
-    conditions.push(`u.phone ILIKE $${params.length} ESCAPE '\\'`);
+    if (classified.id) {
+      params.push(classified.id, classified.pattern);
+      conditions.push(`(u.id = $${params.length - 1}::bigint OR u.phone ILIKE $${params.length} ESCAPE '\\')`);
+    } else {
+      params.push(classified.pattern);
+      conditions.push(`u.phone ILIKE $${params.length} ESCAPE '\\'`);
+    }
   } else if (classified.kind === 'text') {
     params.push(classified.pattern);
     const idx = params.length;

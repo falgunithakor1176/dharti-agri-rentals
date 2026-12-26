@@ -1,42 +1,63 @@
 import { withTransaction } from '../../db/pool.js';
-import { ConflictError, NotFoundError } from '../../utils/errors.js';
-import { escapeLikePattern } from '../users/users.repository.js';
+import { BadRequestError, ConflictError, NotFoundError } from '../../utils/errors.js';
+import { classifyUserSearch, escapeLikePattern } from '../users/users.repository.js';
 import { recordMasterDataAudit } from '../audit/masterDataAudit.repository.js';
+
+async function lockOperatorRoleUserForUpdate(client, userId) {
+  // FOR NO KEY UPDATE serializes user lifecycle/linking mutations (incl. deactivation)
+  // while staying compatible with FK FOR KEY SHARE locks from jobs/audit inserts.
+  const { rows: userRows } = await client.query(
+    `SELECT id, full_name, phone, is_active, verification_status
+       FROM users
+      WHERE id = $1
+      FOR NO KEY UPDATE`,
+    [userId]
+  );
+  if (userRows.length === 0) return null;
+
+  const { rows: roleRows } = await client.query(
+    `SELECT r.code
+       FROM user_roles ur
+       JOIN roles r ON r.id = ur.role_id
+      WHERE ur.user_id = $1`,
+    [userId]
+  );
+  return { ...userRows[0], roles: roleRows.map((r) => r.code) };
+}
 
 export function createOperatorsService({ db }) {
   async function attachDetails(client, opRows) {
     if (opRows.length === 0) return [];
     const ids = opRows.map((o) => o.id);
 
-    const [{ rows: skills }, { rows: wages }, { rows: unavail }] = await Promise.all([
-      client.query(
-        `SELECT os.operator_id, c.id AS category_id, c.code, c.name
-           FROM operator_skills os
-           JOIN equipment_categories c ON c.id = os.category_id
-          WHERE os.operator_id = ANY($1::bigint[])
-          ORDER BY c.id`,
-        [ids]
-      ),
-      client.query(
-        `SELECT DISTINCT ON (operator_id, basis)
-                id, operator_id, basis, rate, effective_from, is_demo
-           FROM operator_wage_rates
-          WHERE operator_id = ANY($1::bigint[])
-            AND effective_from <= CURRENT_DATE
-            AND (effective_to IS NULL OR effective_to > CURRENT_DATE)
-          ORDER BY operator_id, basis, effective_from DESC`,
-        [ids]
-      ),
-      client.query(
-        `SELECT id, operator_id, start_at, end_at, kind, reason, status
-           FROM operator_unavailability
-          WHERE operator_id = ANY($1::bigint[])
-            AND status = 'ACTIVE'
-            AND end_at >= now()
-          ORDER BY start_at ASC`,
-        [ids]
-      ),
-    ]);
+    // Sequential queries avoid pg@9 deprecation when client is a single transaction connection
+    const { rows: skills } = await client.query(
+      `SELECT os.operator_id, c.id AS category_id, c.code, c.name
+         FROM operator_skills os
+         JOIN equipment_categories c ON c.id = os.category_id
+        WHERE os.operator_id = ANY($1::bigint[])
+        ORDER BY c.id`,
+      [ids]
+    );
+    const { rows: wages } = await client.query(
+      `SELECT DISTINCT ON (operator_id, basis)
+              id, operator_id, basis, rate, effective_from, is_demo
+         FROM operator_wage_rates
+        WHERE operator_id = ANY($1::bigint[])
+          AND effective_from <= CURRENT_DATE
+          AND (effective_to IS NULL OR effective_to > CURRENT_DATE)
+        ORDER BY operator_id, basis, effective_from DESC`,
+      [ids]
+    );
+    const { rows: unavail } = await client.query(
+      `SELECT id, operator_id, start_at, end_at, kind, reason, status
+         FROM operator_unavailability
+        WHERE operator_id = ANY($1::bigint[])
+          AND status = 'ACTIVE'
+          AND end_at >= now()
+        ORDER BY start_at ASC`,
+      [ids]
+    );
 
     const skillMap = new Map();
     for (const s of skills) {
@@ -57,9 +78,31 @@ export function createOperatorsService({ db }) {
       unavailMap.get(k).push({ id: String(u.id), startAt: u.start_at, endAt: u.end_at, kind: u.kind, reason: u.reason, status: u.status });
     }
 
+    const userIds = opRows.map((o) => o.user_id).filter(Boolean);
+    const linkedUsersMap = new Map();
+    if (userIds.length > 0) {
+      const { rows: linkedUsers } = await client.query(
+        `SELECT id, full_name, phone, is_active, verification_status
+           FROM users
+          WHERE id = ANY($1::bigint[])`,
+        [userIds]
+      );
+      for (const u of linkedUsers) {
+        linkedUsersMap.set(String(u.id), {
+          id: String(u.id),
+          fullName: u.full_name,
+          phone: u.phone,
+          isActive: Boolean(u.is_active),
+          verificationStatus: u.verification_status,
+        });
+      }
+    }
+
     return opRows.map((o) => ({
       id: String(o.id),
       userId: o.user_id ? String(o.user_id) : null,
+      hasLogin: Boolean(o.user_id),
+      linkedUser: o.user_id ? linkedUsersMap.get(String(o.user_id)) || null : null,
       fullName: o.full_name,
       phone: o.phone,
       licenseNo: o.license_no,
@@ -101,8 +144,306 @@ export function createOperatorsService({ db }) {
       return attachDetails(db, rows);
     },
 
+    async listUnlinkedOperatorUsers({ search = '', page = 1, limit = 10 } = {}) {
+      const conditions = [
+        `u.is_active = true`,
+        `u.verification_status = 'ACTIVE'`,
+        `o.id IS NULL`,
+        `EXISTS (
+          SELECT 1 FROM user_roles ur
+          JOIN roles r ON r.id = ur.role_id
+          WHERE ur.user_id = u.id AND r.code = 'OPERATOR'
+        )`,
+      ];
+      const params = [];
+
+      const classified = classifyUserSearch(search);
+      if (classified.kind === 'id') {
+        params.push(classified.id);
+        conditions.push(`u.id = $${params.length}::bigint`);
+      } else if (classified.kind === 'phone_exact') {
+        params.push(classified.phone);
+        conditions.push(`u.phone = $${params.length}`);
+      } else if (classified.kind === 'phone_partial') {
+        if (classified.id) {
+          params.push(classified.id, classified.pattern);
+          conditions.push(`(u.id = $${params.length - 1}::bigint OR u.phone ILIKE $${params.length} ESCAPE '\\')`);
+        } else {
+          params.push(classified.pattern);
+          conditions.push(`u.phone ILIKE $${params.length} ESCAPE '\\'`);
+        }
+      } else if (classified.kind === 'text') {
+        params.push(`%${escapeLikePattern(search)}%`);
+        conditions.push(`u.full_name ILIKE $${params.length} ESCAPE '\\'`);
+      }
+
+      const whereSql = `WHERE ${conditions.join(' AND ')}`;
+      const { rows: countRows } = await db.query(
+        `SELECT COUNT(*)::int AS total
+           FROM users u
+           LEFT JOIN operators o ON o.user_id = u.id
+           ${whereSql}`,
+        params
+      );
+      const offset = (page - 1) * limit;
+      const dataParams = [...params, limit, offset];
+      const { rows } = await db.query(
+        `SELECT u.id, u.full_name, u.phone, u.created_at
+           FROM users u
+           LEFT JOIN operators o ON o.user_id = u.id
+           ${whereSql}
+          ORDER BY u.created_at DESC, u.id DESC
+          LIMIT $${dataParams.length - 1} OFFSET $${dataParams.length}`,
+        dataParams
+      );
+
+      return {
+        users: rows.map((u) => ({
+          id: String(u.id),
+          fullName: u.full_name,
+          phone: u.phone,
+          createdAt: u.created_at,
+        })),
+        pagination: {
+          page,
+          limit,
+          total: countRows[0].total,
+          totalPages: Math.max(1, Math.ceil(countRows[0].total / limit)),
+        },
+      };
+    },
+
+    async createOperatorFromUser(data, actorUserId) {
+      try {
+        return await withTransaction(async (client) => {
+          // Strict lock order: users -> operators
+          const user = await lockOperatorRoleUserForUpdate(client, data.userId);
+          if (!user) throw new NotFoundError('User account not found', 'USER_NOT_FOUND');
+          if (!user.is_active || user.verification_status !== 'ACTIVE') {
+            throw new ConflictError('User account is not active.', 'ENTITY_DEACTIVATED');
+          }
+          if (!user.roles.includes('OPERATOR')) {
+            throw new BadRequestError(
+              'Only OPERATOR login accounts can be linked to an operator profile.',
+              undefined,
+              'NOT_AN_OPERATOR_USER'
+            );
+          }
+
+          const { rows: alreadyLinked } = await client.query(
+            'SELECT id FROM operators WHERE user_id = $1',
+            [user.id]
+          );
+          if (alreadyLinked.length > 0) {
+            throw new ConflictError(
+              'This login account is already linked to another operator profile.',
+              'USER_ALREADY_LINKED'
+            );
+          }
+
+          const fullName = data.fullName || user.full_name;
+          const { rows } = await client.query(
+            `INSERT INTO operators (user_id, full_name, phone, license_no, employment_status, notes, created_by, updated_by)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $7)
+             RETURNING *`,
+            [
+              user.id,
+              fullName,
+              user.phone,
+              data.licenseNo ?? null,
+              data.employmentStatus ?? 'ACTIVE',
+              data.notes ?? null,
+              actorUserId,
+            ]
+          );
+          const opId = rows[0].id;
+          for (const catId of data.skillCategoryIds || []) {
+            await client.query(
+              `INSERT INTO operator_skills (operator_id, category_id, certified_at)
+               VALUES ($1, $2, CURRENT_DATE) ON CONFLICT DO NOTHING`,
+              [opId, catId]
+            );
+          }
+
+          await recordMasterDataAudit(client, {
+            entityType: 'OPERATOR',
+            entityId: opId,
+            action: 'OPERATOR_CREATED_FROM_USER',
+            actorUserId,
+            changes: { after: { userId: String(user.id), fullName, phone: user.phone } },
+          });
+
+          const [dto] = await attachDetails(client, rows);
+          return dto;
+        }, db);
+      } catch (err) {
+        if (err?.code === '23505') {
+          if (err?.constraint === 'uq_operators_user_id') {
+            throw new ConflictError(
+              'This login account is already linked to another operator profile.',
+              'USER_ALREADY_LINKED'
+            );
+          }
+          if (err?.constraint === 'uq_operators_phone') {
+            throw new ConflictError(
+              'An operator profile with this phone number already exists. Connect the existing profile instead.',
+              'DUPLICATE_OPERATOR'
+            );
+          }
+        }
+        throw err;
+      }
+    },
+
+    async linkUser(operatorId, { userId, reason }, actorUserId) {
+      try {
+        return await withTransaction(async (client) => {
+          // Strict lock order: users FIRST -> operators SECOND (matches jobs & auth conventions)
+          const user = await lockOperatorRoleUserForUpdate(client, userId);
+          if (!user) throw new NotFoundError('User account not found', 'USER_NOT_FOUND');
+          if (!user.is_active || user.verification_status !== 'ACTIVE') {
+            throw new ConflictError('User account is not active.', 'ENTITY_DEACTIVATED');
+          }
+          if (!user.roles.includes('OPERATOR')) {
+            throw new BadRequestError(
+              'Only OPERATOR login accounts can be linked to an operator profile.',
+              undefined,
+              'NOT_AN_OPERATOR_USER'
+            );
+          }
+
+          const { rows: opRows } = await client.query(
+            'SELECT * FROM operators WHERE id = $1 FOR UPDATE',
+            [operatorId]
+          );
+          if (opRows.length === 0) throw new NotFoundError('Operator not found', 'OPERATOR_NOT_FOUND');
+          const op = opRows[0];
+          if (!op.is_active) {
+            throw new ConflictError(
+              'Cannot link a login account to a deactivated operator profile.',
+              'ENTITY_DEACTIVATED'
+            );
+          }
+          if (op.user_id !== null) {
+            throw new ConflictError(
+              'This operator profile is already linked to a login account.',
+              'OPERATOR_ALREADY_LINKED'
+            );
+          }
+
+          const { rows: updated } = await client.query(
+            `UPDATE operators SET user_id = $2, updated_by = $3 WHERE id = $1 RETURNING *`,
+            [operatorId, user.id, actorUserId]
+          );
+
+          // Never overwrite phone or name on either record; log whether phones matched.
+          await recordMasterDataAudit(client, {
+            entityType: 'OPERATOR',
+            entityId: operatorId,
+            action: 'OPERATOR_LINKED_USER',
+            actorUserId,
+            reason: reason ?? null,
+            changes: {
+              before: { userId: null },
+              after: {
+                userId: String(user.id),
+                phoneMatched: op.phone === user.phone,
+              },
+            },
+          });
+
+          const [dto] = await attachDetails(client, updated);
+          return dto;
+        }, db);
+      } catch (err) {
+        if (err?.code === '23505' && err?.constraint === 'uq_operators_user_id') {
+          throw new ConflictError(
+            'This login account is already linked to another operator profile.',
+            'USER_ALREADY_LINKED'
+          );
+        }
+        throw err;
+      }
+    },
+
+    async unlinkUser(operatorId, reason, actorUserId) {
+      return withTransaction(async (client) => {
+        // Peek linked user_id first so lock order stays strictly users -> operators
+        const { rows: peek } = await client.query(
+          'SELECT id, user_id FROM operators WHERE id = $1',
+          [operatorId]
+        );
+        if (peek.length === 0) throw new NotFoundError('Operator not found', 'OPERATOR_NOT_FOUND');
+        if (peek[0].user_id) {
+          // FOR NO KEY UPDATE avoids deadlocking with FK FOR KEY SHARE from concurrent startJob inserts
+          await client.query('SELECT id FROM users WHERE id = $1 FOR NO KEY UPDATE', [peek[0].user_id]);
+        }
+
+        const { rows: opRows } = await client.query(
+          'SELECT * FROM operators WHERE id = $1 FOR UPDATE',
+          [operatorId]
+        );
+        if (opRows.length === 0) throw new NotFoundError('Operator not found', 'OPERATOR_NOT_FOUND');
+        const op = opRows[0];
+        if (op.user_id === null) {
+          const [dto] = await attachDetails(client, opRows);
+          return dto;
+        }
+
+        // Block unlinking while an IN_PROGRESS job is actively assigned to this operator
+        const { rows: activeJobs } = await client.query(
+          `SELECT j.id AS job_id, b.booking_no
+             FROM jobs j
+             JOIN bookings b ON b.id = j.booking_id
+             JOIN operator_assignments oa ON oa.slot_id = j.slot_id
+            WHERE oa.operator_id = $1
+              AND oa.status = 'ACTIVE'
+              AND j.status = 'IN_PROGRESS'
+            ORDER BY j.id ASC`,
+          [operatorId]
+        );
+        if (activeJobs.length > 0) {
+          throw new ConflictError(
+            `Cannot unlink login while ${op.full_name} has ${activeJobs.length} active IN_PROGRESS job(s). Complete or reassign them first.`,
+            'OPERATOR_HAS_ACTIVE_JOB',
+            {
+              jobs: activeJobs.map((j) => ({
+                jobId: String(j.job_id),
+                bookingNo: j.booking_no,
+              })),
+            }
+          );
+        }
+
+        const previousUserId = op.user_id;
+        // Preserves skills, wage rates, leave records, assignments, and historical jobs.
+        const { rows: updated } = await client.query(
+          `UPDATE operators SET user_id = NULL, updated_by = $2 WHERE id = $1 RETURNING *`,
+          [operatorId, actorUserId]
+        );
+
+        await recordMasterDataAudit(client, {
+          entityType: 'OPERATOR',
+          entityId: operatorId,
+          action: 'OPERATOR_UNLINKED_USER',
+          actorUserId,
+          reason,
+          changes: {
+            before: { userId: String(previousUserId) },
+            after: { userId: null },
+          },
+        });
+
+        const [dto] = await attachDetails(client, updated);
+        return dto;
+      }, db);
+    },
+
     async getMyOperatorProfile(userId) {
-      const { rows } = await db.query('SELECT * FROM operators WHERE user_id = $1', [userId]);
+      const { rows } = await db.query(
+        `SELECT * FROM operators WHERE user_id = $1 AND is_active = true`,
+        [userId]
+      );
       if (rows.length === 0) return null;
       const [dto] = await attachDetails(db, rows);
       return dto;

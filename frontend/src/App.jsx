@@ -19,6 +19,8 @@ import OperatorsPage from '@/features/fleet/OperatorsPage';
 import BookingsPage from '@/features/operations/BookingsPage';
 import JobsPage from '@/features/operations/JobsPage';
 import BillingPage from '@/features/operations/BillingPage';
+import InvoiceDocumentPage from '@/features/operations/InvoiceDocumentPage';
+import ReceiptDocumentPage from '@/features/operations/ReceiptDocumentPage';
 import NotFoundPage from '@/pages/NotFoundPage';
 
 export default function App() {
@@ -132,8 +134,24 @@ export default function App() {
           <Route
             path="/billing"
             element={
-              <ProtectedRoute allowedRoles={['OWNER', 'MANAGER', 'STAFF']}>
+              <ProtectedRoute allowedRoles={['OWNER', 'MANAGER', 'STAFF', 'FARMER']}>
                 <BillingPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/billing/invoices/:id"
+            element={
+              <ProtectedRoute allowedRoles={['OWNER', 'MANAGER', 'STAFF', 'FARMER']}>
+                <InvoiceDocumentPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/billing/payments/:id"
+            element={
+              <ProtectedRoute allowedRoles={['OWNER', 'MANAGER', 'STAFF', 'FARMER']}>
+                <ReceiptDocumentPage />
               </ProtectedRoute>
             }
           />

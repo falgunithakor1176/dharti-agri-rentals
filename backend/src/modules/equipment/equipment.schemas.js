@@ -38,3 +38,11 @@ export const updateEquipmentSchema = createEquipmentSchema.partial().extend({
 export const equipmentReasonSchema = z.object({
   reason: z.preprocess(emptyToNull, z.string().trim().max(300).nullable().optional()),
 });
+
+export const equipmentRequiredReasonSchema = z.object({
+  reason: z
+    .string({ message: 'A reason is required for this action.' })
+    .trim()
+    .min(3, 'Reason must be at least 3 characters.')
+    .max(300),
+});

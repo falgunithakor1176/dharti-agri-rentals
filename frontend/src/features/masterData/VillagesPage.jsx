@@ -20,6 +20,7 @@ import DataTable from '@/components/ui/DataTable';
 import Pagination from '@/components/ui/Pagination';
 import StatusBadge from '@/components/ui/StatusBadge';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
+import NoticeBanner from '@/components/ui/NoticeBanner';
 import { useDebouncedValue } from './useDebouncedValue';
 import {
   deactivateVillageRequest,
@@ -54,6 +55,7 @@ export default function VillagesPage() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [editingVillage, setEditingVillage] = useState(null);
   const [toggleTarget, setToggleTarget] = useState(null);
+  const [notice, setNotice] = useState(null);
 
   const listQuery = useQuery({
     queryKey: ['villages', 'list', { search: debouncedSearch, status, factorStatus, gpsStatus, sort, page, limit }],
@@ -82,11 +84,28 @@ export default function VillagesPage() {
       village.isActive
         ? deactivateVillageRequest(village.id, reason)
         : reactivateVillageRequest(village.id),
-    onSuccess: () => {
+    onSuccess: (_res, vars) => {
       queryClient.invalidateQueries({ queryKey: ['villages'] });
       queryClient.invalidateQueries({ queryKey: ['dashboard'] });
       queryClient.invalidateQueries({ queryKey: ['public', 'overview'] });
+      setNotice({
+        tone: 'success',
+        message: vars.village.isActive
+          ? isHi
+            ? `गांव "${vars.village.name}" निष्क्रिय किया गया।`
+            : `Village "${vars.village.name}" deactivated.`
+          : isHi
+            ? `गांव "${vars.village.name}" पुनः सक्रिय किया गया।`
+            : `Village "${vars.village.name}" reactivated.`,
+      });
       setToggleTarget(null);
+    },
+    onError: (err) => {
+      setToggleTarget(null);
+      setNotice({
+        tone: 'error',
+        message: err.message || (isHi ? 'गांव स्थिति अपडेट नहीं हो सकी।' : 'Could not update village status.'),
+      });
     },
   });
 
@@ -178,7 +197,7 @@ export default function VillagesPage() {
                   className="inline-flex h-8 items-center gap-1 rounded-lg border border-border-subtle bg-white px-2.5 text-xs font-semibold text-brand-900 hover:bg-surface-muted"
                 >
                   <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-                  Edit
+                  {isHi ? 'संपादित' : 'Edit'}
                 </button>
                 <button
                   type="button"
@@ -190,7 +209,7 @@ export default function VillagesPage() {
                   }`}
                 >
                   <Power className="h-3.5 w-3.5" aria-hidden="true" />
-                  {v.isActive ? 'Deactivate' : 'Reactivate'}
+                  {v.isActive ? (isHi ? 'निष्क्रिय' : 'Deactivate') : isHi ? 'सक्रिय करें' : 'Reactivate'}
                 </button>
               </div>
             ),
@@ -223,7 +242,7 @@ export default function VillagesPage() {
                   }`}
                 >
                   <Table2 className="h-3.5 w-3.5" aria-hidden="true" />
-                  Table
+                  {isHi ? 'तालिका' : 'Table'}
                 </button>
                 <button
                   type="button"
@@ -235,7 +254,7 @@ export default function VillagesPage() {
                   }`}
                 >
                   <MapIcon className="h-3.5 w-3.5" aria-hidden="true" />
-                  Map
+                  {isHi ? 'नक्शा' : 'Map'}
                 </button>
               </div>
             )}
@@ -257,26 +276,34 @@ export default function VillagesPage() {
         }
       />
 
+      <NoticeBanner notice={notice} onDismiss={() => setNotice(null)} />
+
       {/* Summary Cards */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <SummaryCard
           label={isHi ? 'कुल गांव' : 'Total Villages'}
           value={counts?.total}
-          sub={counts ? `${counts.active} active · ${counts.deactivated} inactive` : ''}
+          sub={
+            counts
+              ? isHi
+                ? `${counts.active} सक्रिय · ${counts.deactivated} निष्क्रिय`
+                : `${counts.active} active · ${counts.deactivated} inactive`
+              : ''
+          }
           icon={MapPin}
           loading={listQuery.isLoading}
         />
         <SummaryCard
           label={isHi ? 'बीघा दर तय' : 'Factor Configured'}
           value={counts?.configured}
-          sub="Ready for bigha entry"
+          sub={isHi ? 'बीघा प्रविष्टि के लिए तैयार' : 'Ready for bigha entry'}
           icon={CheckCircle2}
           loading={listQuery.isLoading}
         />
         <SummaryCard
           label={isHi ? 'लंबित दरें' : 'Pending Factors'}
           value={counts?.unconfigured}
-          sub="Enter area in acres until set"
+          sub={isHi ? 'दर तय होने तक एकड़ में दर्ज करें' : 'Enter area in acres until set'}
           icon={Landmark}
           tone={counts?.unconfigured > 0 ? 'amber' : 'brand'}
           loading={listQuery.isLoading}
@@ -284,7 +311,13 @@ export default function VillagesPage() {
         <SummaryCard
           label={isHi ? 'GPS मैप्ड' : 'GPS Mapped'}
           value={counts?.mapped}
-          sub={counts ? `${counts.unmapped} without coordinates` : ''}
+          sub={
+            counts
+              ? isHi
+                ? `${counts.unmapped} बिना निर्देशांक`
+                : `${counts.unmapped} without coordinates`
+              : ''
+          }
           icon={MapIcon}
           tone="slate"
           loading={listQuery.isLoading}
@@ -342,12 +375,12 @@ export default function VillagesPage() {
                 setStatus(e.target.value);
                 setPage(1);
               }}
-              aria-label="Status filter"
+              aria-label={isHi ? 'स्थिति फ़िल्टर' : 'Status filter'}
               className="h-10 rounded-xl border border-border-subtle bg-white px-3 text-xs font-medium text-brand-900 focus:border-brand-600 focus:outline-none"
             >
-              <option value="all">All statuses</option>
-              <option value="active">Active</option>
-              <option value="deactivated">Inactive</option>
+              <option value="all">{isHi ? 'सभी स्थितियां' : 'All statuses'}</option>
+              <option value="active">{isHi ? 'सक्रिय' : 'Active'}</option>
+              <option value="deactivated">{isHi ? 'निष्क्रिय' : 'Inactive'}</option>
             </select>
 
             <select
@@ -356,12 +389,12 @@ export default function VillagesPage() {
                 setFactorStatus(e.target.value);
                 setPage(1);
               }}
-              aria-label="Bigha factor filter"
+              aria-label={isHi ? 'बीघा दर फ़िल्टर' : 'Bigha factor filter'}
               className="h-10 rounded-xl border border-border-subtle bg-white px-3 text-xs font-medium text-brand-900 focus:border-brand-600 focus:outline-none"
             >
-              <option value="all">All factors</option>
-              <option value="configured">Factor set</option>
-              <option value="unconfigured">Pending factor</option>
+              <option value="all">{isHi ? 'सभी दरें' : 'All factors'}</option>
+              <option value="configured">{isHi ? 'दर तय' : 'Factor set'}</option>
+              <option value="unconfigured">{isHi ? 'दर लंबित' : 'Pending factor'}</option>
             </select>
 
             <select
@@ -370,12 +403,12 @@ export default function VillagesPage() {
                 setGpsStatus(e.target.value);
                 setPage(1);
               }}
-              aria-label="GPS filter"
+              aria-label={isHi ? 'GPS फ़िल्टर' : 'GPS filter'}
               className="h-10 rounded-xl border border-border-subtle bg-white px-3 text-xs font-medium text-brand-900 focus:border-brand-600 focus:outline-none"
             >
-              <option value="all">All GPS</option>
-              <option value="mapped">GPS mapped</option>
-              <option value="unmapped">Unmapped</option>
+              <option value="all">{isHi ? 'सभी GPS' : 'All GPS'}</option>
+              <option value="mapped">{isHi ? 'GPS मैप्ड' : 'GPS mapped'}</option>
+              <option value="unmapped">{isHi ? 'अनमैप्ड' : 'Unmapped'}</option>
             </select>
 
             <select
@@ -384,12 +417,12 @@ export default function VillagesPage() {
                 setSort(e.target.value);
                 setPage(1);
               }}
-              aria-label="Sort villages"
+              aria-label={isHi ? 'गांव क्रमबद्ध करें' : 'Sort villages'}
               className="h-10 rounded-xl border border-border-subtle bg-white px-3 text-xs font-medium text-brand-900 focus:border-brand-600 focus:outline-none"
             >
-              <option value="name_asc">Name (A–Z)</option>
-              <option value="farmers_desc">Most farmers</option>
-              <option value="id_asc">Newest / ID</option>
+              <option value="name_asc">{isHi ? 'नाम (A–Z)' : 'Name (A–Z)'}</option>
+              <option value="farmers_desc">{isHi ? 'अधिकतम किसान' : 'Most farmers'}</option>
+              <option value="id_asc">{isHi ? 'ID क्रम' : 'Newest / ID'}</option>
             </select>
           </FilterBar>
 
@@ -421,6 +454,7 @@ export default function VillagesPage() {
       <VillageFormDrawer
         open={drawerOpen}
         village={editingVillage}
+        onSaved={(message) => setNotice({ tone: 'success', message })}
         onClose={() => {
           setDrawerOpen(false);
           setEditingVillage(null);
@@ -431,15 +465,34 @@ export default function VillagesPage() {
         open={Boolean(toggleTarget)}
         title={
           toggleTarget?.isActive
-            ? `Deactivate ${toggleTarget.name}?`
-            : `Reactivate ${toggleTarget?.name}?`
+            ? isHi
+              ? `${toggleTarget.name} को निष्क्रिय करें?`
+              : `Deactivate ${toggleTarget.name}?`
+            : isHi
+              ? `${toggleTarget?.name} को पुनः सक्रिय करें?`
+              : `Reactivate ${toggleTarget?.name}?`
         }
         description={
           toggleTarget?.isActive
-            ? 'Existing farmer and field records in this village will be preserved, but new farmers and fields cannot be assigned to it.'
-            : 'This village will be available again for assigning farmers and fields.'
+            ? isHi
+              ? 'इस गांव के मौजूदा किसान और खेत रिकॉर्ड सुरक्षित रहेंगे, लेकिन नए किसान या खेत नहीं जोड़े जा सकेंगे।'
+              : 'Existing farmer and field records in this village will be preserved, but new farmers and fields cannot be assigned to it.'
+            : isHi
+              ? 'यह गांव फिर से किसान और खेत जोड़ने के लिए उपलब्ध होगा।'
+              : 'This village will be available again for assigning farmers and fields.'
         }
-        confirmLabel={toggleTarget?.isActive ? 'Deactivate' : 'Reactivate'}
+        confirmLabel={
+          toggleTarget?.isActive
+            ? isHi
+              ? 'निष्क्रिय करें'
+              : 'Deactivate'
+            : isHi
+              ? 'सक्रिय करें'
+              : 'Reactivate'
+        }
+        cancelLabel={isHi ? 'रद्द करें' : 'Cancel'}
+        reasonLabel={isHi ? 'कारण' : 'Reason'}
+        reasonPlaceholder={isHi ? 'संक्षिप्त कारण दर्ज करें...' : 'Enter a short reason...'}
         tone={toggleTarget?.isActive ? 'danger' : 'brand'}
         showReason={Boolean(toggleTarget?.isActive)}
         isPending={statusMutation.isPending}

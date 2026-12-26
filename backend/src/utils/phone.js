@@ -28,19 +28,29 @@ export function normalizePhone(raw) {
     normalized = `+91${digits.slice(1)}`;
   } else if (digits.length === 12 && digits.startsWith('91')) {
     normalized = `+${digits}`;
-  } else if (digits.length >= 10 && digits.length <= 15) {
-    normalized = `+${digits}`;
   } else {
     throw new BadRequestError(
-      'Enter a valid 10-digit phone number or E.164 format (e.g. +919876543210)',
+      'Enter a valid 10-digit Indian mobile number starting with 6–9 (or valid E.164 format).',
       undefined,
       'INVALID_PHONE'
     );
   }
 
+  // Indian mobile numbers (+91) must start with 6, 7, 8, or 9.
+  if (normalized.startsWith('+91')) {
+    if (!/^\+91[6-9][0-9]{9}$/.test(normalized)) {
+      throw new BadRequestError(
+        'Enter a valid 10-digit Indian mobile number starting with 6, 7, 8, or 9.',
+        undefined,
+        'INVALID_PHONE'
+      );
+    }
+    return normalized;
+  }
+
   if (!/^\+[1-9][0-9]{9,14}$/.test(normalized)) {
     throw new BadRequestError(
-      'Enter a valid 10-digit phone number or E.164 format (e.g. +919876543210)',
+      'Enter a valid 10-digit Indian mobile number starting with 6–9 (or valid E.164 format).',
       undefined,
       'INVALID_PHONE'
     );

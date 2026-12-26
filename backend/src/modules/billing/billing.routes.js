@@ -5,6 +5,7 @@ import {
   createInvoiceFromJobSchema,
   invoiceIdParamSchema,
   jobIdParamSchema,
+  paymentIdParamSchema,
   recordPaymentSchema,
 } from './billing.schemas.js';
 
@@ -12,16 +13,18 @@ export function createBillingRouter({ billingService, authenticate }) {
   const router = Router();
   router.use(authenticate, requirePasswordChanged);
 
-  router.get('/invoices', requireAnyRole('OWNER', 'MANAGER', 'STAFF'), async (_req, res) => {
-    res.status(200).json(await billingService.listInvoices());
+  router.get('/invoices', requireAnyRole('OWNER', 'MANAGER', 'STAFF', 'FARMER'), async (req, res) => {
+    res.status(200).json(await billingService.listInvoices(req.auth));
   });
 
   router.get(
     '/invoices/:id',
-    requireAnyRole('OWNER', 'MANAGER', 'STAFF'),
+    requireAnyRole('OWNER', 'MANAGER', 'STAFF', 'FARMER'),
     validate({ params: invoiceIdParamSchema }),
     async (req, res) => {
-      res.status(200).json({ invoice: await billingService.getInvoiceById(req.validatedParams.id) });
+      res.status(200).json({
+        invoice: await billingService.getInvoiceById(req.validatedParams.id, req.auth),
+      });
     }
   );
 
@@ -51,9 +54,20 @@ export function createBillingRouter({ billingService, authenticate }) {
     }
   );
 
-  router.get('/payments', requireAnyRole('OWNER', 'MANAGER', 'STAFF'), async (_req, res) => {
-    res.status(200).json({ payments: await billingService.listPayments() });
+  router.get('/payments', requireAnyRole('OWNER', 'MANAGER', 'STAFF', 'FARMER'), async (req, res) => {
+    res.status(200).json({ payments: await billingService.listPayments(req.auth) });
   });
+
+  router.get(
+    '/payments/:id',
+    requireAnyRole('OWNER', 'MANAGER', 'STAFF', 'FARMER'),
+    validate({ params: paymentIdParamSchema }),
+    async (req, res) => {
+      res.status(200).json({
+        payment: await billingService.getPaymentById(req.validatedParams.id, req.auth),
+      });
+    }
+  );
 
   router.post(
     '/payments',

@@ -31,8 +31,13 @@ export async function listFarmers(
     params.push(classified.phone);
     conditions.push(`f.phone = $${params.length}`);
   } else if (classified.kind === 'phone_partial') {
-    params.push(classified.pattern);
-    conditions.push(`f.phone ILIKE $${params.length} ESCAPE '\\'`);
+    if (classified.id) {
+      params.push(classified.id, classified.pattern);
+      conditions.push(`(f.id = $${params.length - 1}::bigint OR f.phone ILIKE $${params.length} ESCAPE '\\')`);
+    } else {
+      params.push(classified.pattern);
+      conditions.push(`f.phone ILIKE $${params.length} ESCAPE '\\'`);
+    }
   } else if (classified.kind === 'text') {
     params.push(classified.pattern);
     const idx = params.length;
@@ -215,8 +220,13 @@ export async function listUnlinkedFarmerUsers(db, { search = '', page = 1, limit
     params.push(classified.phone);
     conditions.push(`u.phone = $${params.length}`);
   } else if (classified.kind === 'phone_partial') {
-    params.push(classified.pattern);
-    conditions.push(`u.phone ILIKE $${params.length} ESCAPE '\\'`);
+    if (classified.id) {
+      params.push(classified.id, classified.pattern);
+      conditions.push(`(u.id = $${params.length - 1}::bigint OR u.phone ILIKE $${params.length} ESCAPE '\\')`);
+    } else {
+      params.push(classified.pattern);
+      conditions.push(`u.phone ILIKE $${params.length} ESCAPE '\\'`);
+    }
   } else if (classified.kind === 'text') {
     params.push(`%${escapeLikePattern(search)}%`);
     const idx = params.length;

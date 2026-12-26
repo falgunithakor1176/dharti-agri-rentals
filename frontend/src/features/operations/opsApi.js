@@ -60,8 +60,16 @@ export function startJobRequest(body) {
   return apiRequest('/api/jobs/start', { method: 'POST', body });
 }
 
+export function assistedStartJobRequest(body) {
+  return apiRequest('/api/jobs/assisted-start', { method: 'POST', body });
+}
+
 export function completeJobRequest(jobId, body) {
   return apiRequest(`/api/jobs/${jobId}/complete`, { method: 'POST', body });
+}
+
+export function assistedCompleteJobRequest(jobId, body) {
+  return apiRequest(`/api/jobs/${jobId}/assisted-complete`, { method: 'POST', body });
 }
 
 // --- Billing & Payments ---
@@ -79,6 +87,10 @@ export function createInvoiceFromJobRequest(jobId, body = { autoIssue: true }) {
 
 export function listPaymentsRequest({ signal } = {}) {
   return apiRequest('/api/billing/payments', { signal });
+}
+
+export function getPaymentRequest(id, { signal } = {}) {
+  return apiRequest(`/api/billing/payments/${id}`, { signal });
 }
 
 export function recordPaymentRequest(body) {

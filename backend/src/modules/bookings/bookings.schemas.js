@@ -43,10 +43,15 @@ export const scheduleBookingSchema = z
     equipmentIds: z.array(z.string().regex(/^\d+$/)).min(1, 'Select required equipment'),
     operatorId: z.preprocess(emptyToNull, z.string().regex(/^\d+$/).nullable().optional()),
     reason: z.preprocess(emptyToNull, z.string().trim().max(300).nullable().optional()),
+    allowPast: z.boolean().default(false),
   })
   .refine((d) => new Date(d.endAt) > new Date(d.startAt), {
     message: 'End time must be after start time.',
     path: ['endAt'],
+  })
+  .refine((d) => !d.allowPast || (d.reason && d.reason.trim().length >= 3), {
+    message: 'A reason (min 3 characters) is required for historical/past scheduling.',
+    path: ['reason'],
   });
 
 export const priorityOverrideSchema = z.object({

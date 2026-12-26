@@ -41,6 +41,11 @@ const envSchema = z.object({
   AUTH_LOCKOUT_MINUTES: z.coerce.number().int().min(1).max(1440).default(15),
   AUTH_RATE_LIMIT_WINDOW_MS: z.coerce.number().int().min(1000).default(900000),
   AUTH_RATE_LIMIT_MAX: z.coerce.number().int().min(1).max(1000).default(20),
+
+  // Optional business identity displayed on invoices & payment receipts (never fabricated when blank)
+  BUSINESS_NAME: z.string().trim().min(1).max(120).default('Dharti Agri Rentals'),
+  BUSINESS_PHONE: z.string().trim().max(40).optional().default(''),
+  BUSINESS_ADDRESS: z.string().trim().max(300).optional().default(''),
 });
 
 export function parseEnv(raw = process.env) {

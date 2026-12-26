@@ -19,6 +19,7 @@ import DataTable from '@/components/ui/DataTable';
 import Pagination from '@/components/ui/Pagination';
 import StatusBadge from '@/components/ui/StatusBadge';
 import FormDrawer from '@/components/ui/FormDrawer';
+import NoticeBanner from '@/components/ui/NoticeBanner';
 import { useDebouncedValue } from './useDebouncedValue';
 import {
   createFarmerFromUserRequest,
@@ -50,6 +51,7 @@ export default function FarmersPage() {
   const [fromUserError, setFromUserError] = useState('');
   const [dupMatches, setDupMatches] = useState([]);
   const [dupAck, setDupAck] = useState(false);
+  const [notice, setNotice] = useState(null);
 
   const villagesQuery = useQuery({
     queryKey: ['villages', 'options-active'],
@@ -89,7 +91,16 @@ export default function FarmersPage() {
       queryClient.invalidateQueries({ queryKey: ['villages'] });
       queryClient.invalidateQueries({ queryKey: ['dashboard'] });
       setFromUserTarget(null);
-      navigate(`/farmers/${res.farmer.id}`);
+      navigate(`/farmers/${res.farmer.id}`, {
+        state: {
+          notice: {
+            tone: 'success',
+            message: isHi
+              ? `किसान प्रोफ़ाइल "${res.farmer.fullName}" बनाई और लॉगिन से जोड़ी गई।`
+              : `Farm profile "${res.farmer.fullName}" created and linked.`,
+          },
+        },
+      });
     },
     onError: (err) => {
       if (err.code === 'DUPLICATE_FARMER_WARNING' && err.details?.matches) {
@@ -97,7 +108,10 @@ export default function FarmersPage() {
         setFromUserError('');
         return;
       }
-      setFromUserError(err.message || 'Could not create farmer profile.');
+      setFromUserError(
+        err.message ||
+          (isHi ? 'किसान प्रोफ़ाइल बनाई नहीं जा सकी।' : 'Could not create farmer profile.')
+      );
     },
   });
 
@@ -162,14 +176,14 @@ export default function FarmersPage() {
       header: isHi ? 'स्थिति' : 'Status',
       render: (f) =>
         f.isActive ? (
-          <StatusBadge tone="green">Active</StatusBadge>
+          <StatusBadge tone="green">{isHi ? 'सक्रिय' : 'Active'}</StatusBadge>
         ) : (
-          <StatusBadge tone="slate">Inactive</StatusBadge>
+          <StatusBadge tone="slate">{isHi ? 'निष्क्रिय' : 'Inactive'}</StatusBadge>
         ),
     },
     {
       key: 'actions',
-      header: 'Action',
+      header: isHi ? 'कार्रवाई' : 'Action',
       headerClassName: 'text-right',
       cellClassName: 'text-right',
       render: (f) => (
@@ -177,7 +191,7 @@ export default function FarmersPage() {
           to={`/farmers/${f.id}`}
           className="inline-flex h-8 items-center rounded-lg px-2.5 text-xs font-semibold text-brand-700 hover:bg-brand-50"
         >
-          View
+          {isHi ? 'देखें' : 'View'}
         </Link>
       ),
     },
@@ -186,7 +200,7 @@ export default function FarmersPage() {
   const unlinkedColumns = [
     {
       key: 'user',
-      header: 'Registered Account',
+      header: isHi ? 'पंजीकृत खाता' : 'Registered Account',
       render: (u) => (
         <div>
           <p className="font-semibold text-brand-900">{u.fullName}</p>
@@ -196,12 +210,12 @@ export default function FarmersPage() {
     },
     {
       key: 'village',
-      header: 'Self-entered Village',
+      header: isHi ? 'स्व-दर्ज गांव' : 'Self-entered Village',
       render: (u) => <span className="text-brand-900/80">{u.villageName || '—'}</span>,
     },
     {
       key: 'created',
-      header: 'Registered',
+      header: isHi ? 'पंजीकरण तिथि' : 'Registered',
       render: (u) => (
         <span className="text-xs text-brand-900/65">
           {new Date(u.createdAt).toLocaleDateString('en-IN')}
@@ -210,7 +224,7 @@ export default function FarmersPage() {
     },
     {
       key: 'actions',
-      header: 'Action',
+      header: isHi ? 'कार्रवाई' : 'Action',
       headerClassName: 'text-right',
       cellClassName: 'text-right',
       render: (u) => (
@@ -226,7 +240,7 @@ export default function FarmersPage() {
           className="inline-flex h-8 items-center gap-1 rounded-lg bg-brand-600 px-3 text-xs font-semibold text-white hover:bg-brand-700"
         >
           <UserPlus className="h-3.5 w-3.5" aria-hidden="true" />
-          Create Farm Profile
+          {isHi ? 'किसान प्रोफ़ाइल बनाएं' : 'Create Farm Profile'}
         </button>
       ),
     },
@@ -258,25 +272,33 @@ export default function FarmersPage() {
         }
       />
 
+      <NoticeBanner notice={notice} onDismiss={() => setNotice(null)} />
+
       <div className="grid gap-4 sm:grid-cols-3">
         <SummaryCard
           label={isHi ? 'कुल किसान' : 'Total Farmers'}
           value={counts?.total?.toLocaleString('en-IN')}
-          sub={counts ? `${counts.active} active · ${counts.deactivated} inactive` : ''}
+          sub={
+            counts
+              ? isHi
+                ? `${counts.active} सक्रिय · ${counts.deactivated} निष्क्रिय`
+                : `${counts.active} active · ${counts.deactivated} inactive`
+              : ''
+          }
           icon={Users}
           loading={farmersQuery.isLoading && tab === 'farmers'}
         />
         <SummaryCard
           label={isHi ? 'लॉगिन से जुड़े' : 'Linked Logins'}
           value={counts?.linked?.toLocaleString('en-IN')}
-          sub="Verified ownership accounts"
+          sub={isHi ? 'सत्यापित स्वामित्व वाले खाते' : 'Verified ownership accounts'}
           icon={UserCheck}
           loading={farmersQuery.isLoading && tab === 'farmers'}
         />
         <SummaryCard
           label={isHi ? 'ऑफ़लाइन किसान' : 'Offline Profiles'}
           value={counts?.offline?.toLocaleString('en-IN')}
-          sub="Served via staff desk without login"
+          sub={isHi ? 'बिना लॉगिन स्टाफ डेस्क सेवा' : 'Served via staff desk without login'}
           icon={WifiOff}
           tone="slate"
           loading={farmersQuery.isLoading && tab === 'farmers'}
@@ -298,7 +320,7 @@ export default function FarmersPage() {
           }`}
         >
           <Users className="h-4 w-4" aria-hidden="true" />
-          All Farmers
+          {isHi ? 'सभी किसान' : 'All Farmers'}
         </button>
         <button
           type="button"
@@ -313,7 +335,7 @@ export default function FarmersPage() {
           }`}
         >
           <Link2 className="h-4 w-4" aria-hidden="true" />
-          Unlinked Logins
+          {isHi ? 'अनलिंक्ड लॉगिन' : 'Unlinked Logins'}
         </button>
       </div>
 
@@ -326,8 +348,12 @@ export default function FarmersPage() {
           }}
           searchPlaceholder={
             tab === 'farmers'
-              ? 'Search by name, phone, village, or #ID...'
-              : 'Search unlinked accounts by name or phone...'
+              ? isHi
+                ? 'नाम, फ़ोन, गांव या #ID से खोजें...'
+                : 'Search by name, phone, village, or #ID...'
+              : isHi
+                ? 'अनलिंक्ड खाते नाम या फ़ोन से खोजें...'
+                : 'Search unlinked accounts by name or phone...'
           }
         >
           {tab === 'farmers' && (
@@ -338,10 +364,10 @@ export default function FarmersPage() {
                   setVillageId(e.target.value);
                   setPage(1);
                 }}
-                aria-label="Village filter"
+                aria-label={isHi ? 'गांव फ़िल्टर' : 'Village filter'}
                 className="h-10 max-w-[180px] rounded-xl border border-border-subtle bg-white px-3 text-xs font-medium text-brand-900 focus:border-brand-600 focus:outline-none"
               >
-                <option value="">All villages</option>
+                <option value="">{isHi ? 'सभी गांव' : 'All villages'}</option>
                 {villages.map((v) => (
                   <option key={v.id} value={v.id}>
                     {v.name}
@@ -355,12 +381,12 @@ export default function FarmersPage() {
                   setLinkStatus(e.target.value);
                   setPage(1);
                 }}
-                aria-label="Login status filter"
+                aria-label={isHi ? 'लॉगिन स्थिति फ़िल्टर' : 'Login status filter'}
                 className="h-10 rounded-xl border border-border-subtle bg-white px-3 text-xs font-medium text-brand-900 focus:border-brand-600 focus:outline-none"
               >
-                <option value="all">All accounts</option>
-                <option value="linked">Linked login</option>
-                <option value="offline">Offline only</option>
+                <option value="all">{isHi ? 'सभी खाते' : 'All accounts'}</option>
+                <option value="linked">{isHi ? 'जुड़ा लॉगिन' : 'Linked login'}</option>
+                <option value="offline">{isHi ? 'केवल ऑफ़लाइन' : 'Offline only'}</option>
               </select>
 
               <select
@@ -369,12 +395,12 @@ export default function FarmersPage() {
                   setStatus(e.target.value);
                   setPage(1);
                 }}
-                aria-label="Status filter"
+                aria-label={isHi ? 'स्थिति फ़िल्टर' : 'Status filter'}
                 className="h-10 rounded-xl border border-border-subtle bg-white px-3 text-xs font-medium text-brand-900 focus:border-brand-600 focus:outline-none"
               >
-                <option value="all">All statuses</option>
-                <option value="active">Active</option>
-                <option value="deactivated">Inactive</option>
+                <option value="all">{isHi ? 'सभी स्थितियां' : 'All statuses'}</option>
+                <option value="active">{isHi ? 'सक्रिय' : 'Active'}</option>
+                <option value="deactivated">{isHi ? 'निष्क्रिय' : 'Inactive'}</option>
               </select>
 
               <select
@@ -383,12 +409,12 @@ export default function FarmersPage() {
                   setSort(e.target.value);
                   setPage(1);
                 }}
-                aria-label="Sort farmers"
+                aria-label={isHi ? 'किसान क्रमबद्ध करें' : 'Sort farmers'}
                 className="h-10 rounded-xl border border-border-subtle bg-white px-3 text-xs font-medium text-brand-900 focus:border-brand-600 focus:outline-none"
               >
-                <option value="name_asc">Name (A–Z)</option>
-                <option value="created_desc">Recently added</option>
-                <option value="id_asc">ID order</option>
+                <option value="name_asc">{isHi ? 'नाम (A–Z)' : 'Name (A–Z)'}</option>
+                <option value="created_desc">{isHi ? 'हाल ही में जोड़े गए' : 'Recently added'}</option>
+                <option value="id_asc">{isHi ? 'ID क्रम' : 'ID order'}</option>
               </select>
             </>
           )}
@@ -401,8 +427,15 @@ export default function FarmersPage() {
               rows={farmersQuery.data?.farmers || []}
               isLoading={farmersQuery.isLoading}
               isError={farmersQuery.isError}
-              errorMessage={farmersQuery.error?.message || 'Failed to load farmers.'}
-              emptyMessage="No farmers match your current search or filters."
+              errorMessage={
+                farmersQuery.error?.message ||
+                (isHi ? 'किसान सूची लोड नहीं हो सकी।' : 'Failed to load farmers.')
+              }
+              emptyMessage={
+                isHi
+                  ? 'वर्तमान खोज या फ़िल्टर से कोई किसान नहीं मिला।'
+                  : 'No farmers match your current search or filters.'
+              }
             />
           ) : (
             <DataTable
@@ -410,8 +443,15 @@ export default function FarmersPage() {
               rows={unlinkedQuery.data?.users || []}
               isLoading={unlinkedQuery.isLoading}
               isError={unlinkedQuery.isError}
-              errorMessage={unlinkedQuery.error?.message || 'Failed to load unlinked farmer logins.'}
-              emptyMessage="All active farmer login accounts are already linked to farmer profiles."
+              errorMessage={
+                unlinkedQuery.error?.message ||
+                (isHi ? 'अनलिंक्ड किसान खाते लोड नहीं हो सके।' : 'Failed to load unlinked farmer logins.')
+              }
+              emptyMessage={
+                isHi
+                  ? 'सभी सक्रिय किसान लॉगिन खाते पहले से ही किसान प्रोफ़ाइल से जुड़े हैं।'
+                  : 'All active farmer login accounts are already linked to farmer profiles.'
+              }
             />
           )}
 
@@ -432,7 +472,7 @@ export default function FarmersPage() {
       {/* Create Farmer Profile from Unlinked Login Drawer */}
       <FormDrawer
         open={Boolean(fromUserTarget)}
-        title="Create Farm Profile"
+        title={isHi ? 'किसान प्रोफ़ाइल बनाएं' : 'Create Farm Profile'}
         subtitle={
           fromUserTarget
             ? `${fromUserTarget.fullName} · ${fromUserTarget.phone}`
@@ -442,8 +482,9 @@ export default function FarmersPage() {
       >
         <div className="space-y-4">
           <p className="text-xs leading-relaxed text-brand-900/70">
-            Creates a new farmer business profile linked to this login account. If an existing
-            offline record matches this phone or name, review it first instead of duplicating.
+            {isHi
+              ? 'यह इस लॉगिन खाते से जुड़ी नई किसान व्यावसायिक प्रोफ़ाइल बनाता है। यदि इस फ़ोन या नाम से कोई ऑफ़लाइन रिकॉर्ड पहले से मौजूद है तो डुप्लीकेट न बनाएं।'
+              : 'Creates a new farmer business profile linked to this login account. If an existing offline record matches this phone or name, review it first instead of duplicating.'}
           </p>
 
           {fromUserError && (
@@ -464,14 +505,15 @@ export default function FarmersPage() {
 
           <div>
             <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-brand-900/75">
-              Verified Home Village <span className="text-red-600">*</span>
+              {isHi ? 'सत्यापित मूल गांव' : 'Verified Home Village'}{' '}
+              <span className="text-red-600">*</span>
             </label>
             <select
               value={fromUserVillageId}
               onChange={(e) => setFromUserVillageId(e.target.value)}
               className="h-11 w-full rounded-xl border border-border-subtle bg-white px-3 text-sm text-brand-900 focus:border-brand-600 focus:outline-none"
             >
-              <option value="">Select village...</option>
+              <option value="">{isHi ? 'गांव चुनें...' : 'Select village...'}</option>
               {villages.map((v) => (
                 <option key={v.id} value={v.id}>
                   {v.name}
@@ -488,7 +530,7 @@ export default function FarmersPage() {
               disabled={createFromUserMutation.isPending}
               className="inline-flex min-h-11 items-center justify-center rounded-xl border border-border-subtle bg-white px-5 text-sm font-semibold text-brand-900 hover:bg-surface-muted"
             >
-              Cancel
+              {isHi ? 'रद्द करें' : 'Cancel'}
             </button>
             <button
               type="button"
@@ -503,7 +545,7 @@ export default function FarmersPage() {
               {createFromUserMutation.isPending && (
                 <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
               )}
-              Create &amp; Link
+              {isHi ? 'बनाएं और जोड़ें' : 'Create & Link'}
             </button>
           </div>
         </div>

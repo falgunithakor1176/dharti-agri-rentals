@@ -4,6 +4,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { AlertCircle, Loader2 } from 'lucide-react';
 import FormDrawer from '@/components/ui/FormDrawer';
+import { useLanguage } from '@/i18n/LanguageContext';
 import LocationPicker from './LocationPicker';
 import { createVillageRequest, updateVillageRequest } from '../masterDataApi';
 import { villageFormSchema } from '../masterDataSchemas';
@@ -21,7 +22,9 @@ const toPayload = (values, isEdit) => ({
   ...(isEdit && values.reason ? { reason: values.reason } : {}),
 });
 
-export default function VillageFormDrawer({ open, village = null, onClose }) {
+export default function VillageFormDrawer({ open, village = null, onClose, onSaved = null }) {
+  const { lang } = useLanguage();
+  const isHi = lang === 'hi';
   const isEdit = Boolean(village);
   const queryClient = useQueryClient();
   const [serverError, setServerError] = useState('');
@@ -32,6 +35,7 @@ export default function VillageFormDrawer({ open, village = null, onClose }) {
     reset,
     watch,
     setValue,
+    trigger,
     formState: { errors },
   } = useForm({
     resolver: zodResolver(villageFormSchema),
@@ -71,14 +75,26 @@ export default function VillageFormDrawer({ open, village = null, onClose }) {
       isEdit
         ? updateVillageRequest(village.id, toPayload(values, true))
         : createVillageRequest(toPayload(values, false)),
-    onSuccess: () => {
+    onSuccess: (res) => {
       queryClient.invalidateQueries({ queryKey: ['villages'] });
       queryClient.invalidateQueries({ queryKey: ['dashboard'] });
       queryClient.invalidateQueries({ queryKey: ['public', 'overview'] });
+      if (onSaved) {
+        const name = res?.village?.name || village?.name || '';
+        onSaved(
+          isEdit
+            ? isHi
+              ? `गांव "${name}" अपडेट किया गया।`
+              : `Village "${name}" updated.`
+            : isHi
+              ? `गांव "${name}" जोड़ा गया।`
+              : `Village "${name}" created.`
+        );
+      }
       onClose();
     },
     onError: (err) => {
-      setServerError(err.message || 'Could not save village.');
+      setServerError(err.message || (isHi ? 'गांव सहेजा नहीं जा सका।' : 'Could not save village.'));
     },
   });
 
@@ -89,11 +105,15 @@ export default function VillageFormDrawer({ open, village = null, onClose }) {
     <FormDrawer
       open={open}
       onClose={() => !mutation.isPending && onClose()}
-      title={isEdit ? `Edit ${village.name}` : 'Add Village'}
+      title={isEdit ? (isHi ? `${village.name} संपादित करें` : `Edit ${village.name}`) : isHi ? 'नया गांव जोड़ें' : 'Add Village'}
       subtitle={
         isEdit
-          ? 'Updating the conversion factor applies only to future field entries; historical snapshots remain preserved.'
-          : 'Add a service village with optional local bigha-to-acre conversion factor and GPS pin.'
+          ? isHi
+            ? 'रूपांतरण दर बदलने पर केवल नए खेत प्रभावित होंगे; पुराने खेतों का रिकॉर्ड सुरक्षित रहेगा।'
+            : 'Updating the conversion factor applies only to future field entries; historical snapshots remain preserved.'
+          : isHi
+            ? 'स्थानीय बीघा-से-एकड़ दर और वैकल्पिक GPS पिन के साथ सेवा गांव जोड़ें।'
+            : 'Add a service village with optional local bigha-to-acre conversion factor and GPS pin.'
       }
     >
       <form onSubmit={handleSubmit((v) => mutation.mutate(v))} className="space-y-4" noValidate>
@@ -110,11 +130,11 @@ export default function VillageFormDrawer({ open, village = null, onClose }) {
         <div className="grid gap-4 sm:grid-cols-2">
           <div>
             <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-brand-900/75">
-              Village Name <span className="text-red-600">*</span>
+              {isHi ? 'गांव का नाम' : 'Village Name'} <span className="text-red-600">*</span>
             </label>
             <input
               type="text"
-              placeholder="e.g. Sanwer"
+              placeholder={isHi ? 'जैसे सांवेर' : 'e.g. Sanwer'}
               {...register('name')}
               className="h-11 w-full rounded-xl border border-border-subtle bg-white px-3 text-sm text-brand-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/20"
             />
@@ -123,11 +143,11 @@ export default function VillageFormDrawer({ open, village = null, onClose }) {
 
           <div>
             <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-brand-900/75">
-              Block / Tehsil
+              {isHi ? 'ब्लॉक / तहसील' : 'Block / Tehsil'}
             </label>
             <input
               type="text"
-              placeholder="e.g. Sanwer"
+              placeholder={isHi ? 'जैसे सांवेर' : 'e.g. Sanwer'}
               {...register('blockName')}
               className="h-11 w-full rounded-xl border border-border-subtle bg-white px-3 text-sm text-brand-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/20"
             />
@@ -137,7 +157,7 @@ export default function VillageFormDrawer({ open, village = null, onClose }) {
         <div className="grid gap-4 sm:grid-cols-2">
           <div>
             <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-brand-900/75">
-              District <span className="text-red-600">*</span>
+              {isHi ? 'जिला' : 'District'} <span className="text-red-600">*</span>
             </label>
             <input
               type="text"
@@ -147,7 +167,7 @@ export default function VillageFormDrawer({ open, village = null, onClose }) {
           </div>
           <div>
             <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-brand-900/75">
-              State <span className="text-red-600">*</span>
+              {isHi ? 'राज्य' : 'State'} <span className="text-red-600">*</span>
             </label>
             <input
               type="text"
@@ -159,17 +179,17 @@ export default function VillageFormDrawer({ open, village = null, onClose }) {
 
         <div className="space-y-3 rounded-xl border border-border-subtle bg-brand-50/40 p-4">
           <p className="text-xs font-semibold uppercase tracking-wide text-brand-900/75">
-            Local Bigha Conversion (Optional)
+            {isHi ? 'स्थानीय बीघा रूपांतरण (वैकल्पिक)' : 'Local Bigha Conversion (Optional)'}
           </p>
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
               <label className="mb-1 block text-xs font-medium text-brand-900/80">
-                1 Bigha in Acres
+                {isHi ? '1 बीघा = कितने एकड़' : '1 Bigha in Acres'}
               </label>
               <input
                 type="text"
                 inputMode="decimal"
-                placeholder="Leave blank if unverified"
+                placeholder={isHi ? 'अपुष्ट हो तो खाली छोड़ें' : 'Leave blank if unverified'}
                 {...register('acrePerBigha')}
                 className="h-10 w-full rounded-xl border border-border-subtle bg-white px-3 text-sm text-brand-900 placeholder:text-slate-400 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/20"
               />
@@ -179,11 +199,11 @@ export default function VillageFormDrawer({ open, village = null, onClose }) {
             </div>
             <div>
               <label className="mb-1 block text-xs font-medium text-brand-900/80">
-                Label / Note
+                {isHi ? 'लेबल / नोट' : 'Label / Note'}
               </label>
               <input
                 type="text"
-                placeholder="e.g. Local pakka bigha"
+                placeholder={isHi ? 'जैसे स्थानीय पक्का बीघा' : 'e.g. Local pakka bigha'}
                 {...register('bighaLabel')}
                 className="h-10 w-full rounded-xl border border-border-subtle bg-white px-3 text-sm text-brand-900 placeholder:text-slate-400 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/20"
               />
@@ -197,18 +217,19 @@ export default function VillageFormDrawer({ open, village = null, onClose }) {
           showSource={false}
           errors={{ latitude: errors.latitude, longitude: errors.longitude }}
           onChange={({ latitude: lat, longitude: lng }) => {
-            setValue('latitude', lat, { shouldValidate: true });
-            setValue('longitude', lng, { shouldValidate: true });
+            setValue('latitude', lat, { shouldValidate: false, shouldDirty: true });
+            setValue('longitude', lng, { shouldValidate: false, shouldDirty: true });
+            trigger(['latitude', 'longitude']);
           }}
         />
 
         <div>
           <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-brand-900/75">
-            Location Note (Optional)
+            {isHi ? 'स्थान टिप्पणी (वैकल्पिक)' : 'Location Note (Optional)'}
           </label>
           <input
             type="text"
-            placeholder="e.g. Main panchayat square"
+            placeholder={isHi ? 'जैसे मुख्य पंचायत चौक' : 'e.g. Main panchayat square'}
             {...register('locationNote')}
             className="h-11 w-full rounded-xl border border-border-subtle bg-white px-3 text-sm text-brand-900 placeholder:text-slate-400 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/20"
           />
@@ -217,11 +238,11 @@ export default function VillageFormDrawer({ open, village = null, onClose }) {
         {isEdit && (
           <div>
             <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-brand-900/75">
-              Edit Reason (Optional)
+              {isHi ? 'बदलाव का कारण (वैकल्पिक)' : 'Edit Reason (Optional)'}
             </label>
             <input
               type="text"
-              placeholder="e.g. Confirmed local patwari conversion factor"
+              placeholder={isHi ? 'जैसे स्थानीय पटवारी दर की पुष्टि' : 'e.g. Confirmed local patwari conversion factor'}
               {...register('reason')}
               className="h-11 w-full rounded-xl border border-border-subtle bg-white px-3 text-sm text-brand-900 placeholder:text-slate-400 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/20"
             />
@@ -235,7 +256,7 @@ export default function VillageFormDrawer({ open, village = null, onClose }) {
             disabled={mutation.isPending}
             className="inline-flex min-h-11 items-center justify-center rounded-xl border border-border-subtle bg-white px-5 text-sm font-semibold text-brand-900 hover:bg-surface-muted disabled:opacity-60"
           >
-            Cancel
+            {isHi ? 'रद्द करें' : 'Cancel'}
           </button>
           <button
             type="submit"
@@ -243,7 +264,7 @@ export default function VillageFormDrawer({ open, village = null, onClose }) {
             className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-brand-600 px-5 text-sm font-semibold text-white hover:bg-brand-700 disabled:opacity-60"
           >
             {mutation.isPending && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
-            {isEdit ? 'Save changes' : 'Create village'}
+            {isEdit ? (isHi ? 'बदलाव सहेजें' : 'Save changes') : isHi ? 'गांव जोड़ें' : 'Create village'}
           </button>
         </div>
       </form>

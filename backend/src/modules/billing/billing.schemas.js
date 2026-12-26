@@ -9,6 +9,10 @@ export const invoiceIdParamSchema = z.object({
   id: z.string().regex(/^\d+$/),
 });
 
+export const paymentIdParamSchema = z.object({
+  id: z.string().regex(/^\d+$/),
+});
+
 export const createInvoiceFromJobSchema = z.object({
   autoIssue: z.boolean().default(true),
   dueDate: z.preprocess(

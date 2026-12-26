@@ -104,10 +104,16 @@ function buildNavGroups({ hasPermission, hasRole, isHi }) {
   }
 
   const finance = [];
-  if (isDeskRole) {
+  if (isDeskRole || isFarmerOnly) {
     finance.push({
       to: '/billing',
-      label: isHi ? 'बिलिंग एवं भुगतान' : 'Billing & Payments',
+      label: isFarmerOnly
+        ? isHi
+          ? 'मेरे बिल एवं रसीदें'
+          : 'My Bills & Receipts'
+        : isHi
+          ? 'बिलिंग एवं भुगतान'
+          : 'Billing & Payments',
       icon: Receipt,
       end: false,
     });
@@ -148,6 +154,8 @@ function getBreadcrumbLabel(pathname, isHi) {
   if (pathname.startsWith('/operators')) return isHi ? 'ऑपरेटर' : 'Operators';
   if (pathname.startsWith('/bookings')) return isHi ? 'बुकिंग' : 'Bookings';
   if (pathname.startsWith('/jobs')) return isHi ? 'खेत कार्य' : 'Field Jobs';
+  if (pathname.startsWith('/billing/invoices/')) return isHi ? 'बिल दस्तावेज़' : 'Invoice Document';
+  if (pathname.startsWith('/billing/payments/')) return isHi ? 'भुगतान रसीद' : 'Payment Receipt';
   if (pathname.startsWith('/billing')) return isHi ? 'बिलिंग एवं भुगतान' : 'Billing & Payments';
   if (pathname === '/farmers/new') return isHi ? 'नया किसान' : 'New Farmer';
   if (pathname.startsWith('/farmers/')) return isHi ? 'किसान विवरण' : 'Farmer Details';
@@ -306,7 +314,7 @@ export default function AppShell() {
   return (
     <div className="flex min-h-screen overflow-x-clip bg-surface-canvas">
       <aside
-        className={`hidden shrink-0 transition-[width] duration-200 lg:block ${
+        className={`no-print hidden shrink-0 transition-[width] duration-200 lg:block ${
           collapsed ? 'w-[72px]' : 'w-[250px]'
         }`}
       >
@@ -327,7 +335,7 @@ export default function AppShell() {
       )}
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-20 flex h-14 items-center justify-between gap-4 border-b border-border-subtle bg-surface-card/95 px-4 backdrop-blur sm:px-6">
+        <header className="no-print sticky top-0 z-20 flex h-14 items-center justify-between gap-4 border-b border-border-subtle bg-surface-card/95 px-4 backdrop-blur sm:px-6">
           <div className="flex min-w-0 items-center gap-3">
             <button
               type="button"
@@ -362,7 +370,7 @@ export default function AppShell() {
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-6xl flex-1 p-4 sm:p-6">
+        <main className="mx-auto w-full max-w-6xl flex-1 p-4 sm:p-6 print:max-w-none print:p-0">
           <Outlet />
         </main>
       </div>

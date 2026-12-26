@@ -117,25 +117,25 @@ export function createFarmersService({ db }) {
     },
 
     async createFarmer(data, actorUserId) {
-      const matches = await findPotentialDuplicates(db, {
-        phone: data.phone,
-        fullName: data.fullName,
-        villageId: data.villageId,
-      });
-
-      if (matches.length > 0 && !data.duplicateAcknowledged) {
-        throw new ConflictError(
-          'Potential duplicate farmer found. Reuse an existing farmer or confirm creating a separate record.',
-          'DUPLICATE_FARMER_WARNING',
-          { matches }
-        );
-      }
-
       return withTransaction(async (client) => {
         const village = await findVillageByIdForShare(client, data.villageId);
         if (!village) throw new NotFoundError('Village not found', 'VILLAGE_NOT_FOUND');
         if (!village.is_active) {
           throw new ConflictError('Cannot assign a farmer to a deactivated village.', 'ENTITY_DEACTIVATED');
+        }
+
+        const matches = await findPotentialDuplicates(client, {
+          phone: data.phone,
+          fullName: data.fullName,
+          villageId: data.villageId,
+        });
+
+        if (matches.length > 0 && !data.duplicateAcknowledged) {
+          throw new ConflictError(
+            'Potential duplicate farmer found. Reuse an existing farmer or confirm creating a separate record.',
+            'DUPLICATE_FARMER_WARNING',
+            { matches }
+          );
         }
 
         const created = await insertFarmer(
@@ -153,6 +153,9 @@ export function createFarmersService({ db }) {
             after: {
               fullName: created.full_name,
               phone: created.phone,
+              phoneOwnerNote: created.phone_owner_note,
+              preferredLanguage: created.preferred_language,
+              notes: created.notes,
               villageId: String(created.village_id),
               duplicateMatchIds: matches.map((m) => m.id),
             },
@@ -315,11 +318,17 @@ export function createFarmersService({ db }) {
             before: {
               fullName: existing.full_name,
               phone: existing.phone,
+              phoneOwnerNote: existing.phone_owner_note,
+              preferredLanguage: existing.preferred_language,
+              notes: existing.notes,
               villageId: String(existing.village_id),
             },
             after: {
               fullName: updated.full_name,
               phone: updated.phone,
+              phoneOwnerNote: updated.phone_owner_note,
+              preferredLanguage: updated.preferred_language,
+              notes: updated.notes,
               villageId: String(updated.village_id),
             },
           },

@@ -80,6 +80,7 @@ describe('Auth & RBAC integration (PostgreSQL dharti_agri_test)', () => {
       '004_villages_farmers_fields.sql',
       '005_fleet_services_rates_operators.sql',
       '006_bookings_scheduling_jobs_billing.sql',
+      '007_job_execution_workflow.sql',
     ]);
 
     const m2 = await runMigrations(db);
@@ -91,6 +92,7 @@ describe('Auth & RBAC integration (PostgreSQL dharti_agri_test)', () => {
       '004_villages_farmers_fields.sql',
       '005_fleet_services_rates_operators.sql',
       '006_bookings_scheduling_jobs_billing.sql',
+      '007_job_execution_workflow.sql',
     ]);
 
     const s1 = await seedRbac(db);
@@ -501,6 +503,135 @@ describe('Auth & RBAC integration (PostgreSQL dharti_agri_test)', () => {
       .send({ phone: '9800000020', password: reset.body.temporaryPassword });
     expect(postResetLogin.status).toBe(200);
     expect(postResetLogin.body.user.mustChangePassword).toBe(true);
+  });
+
+  it('reproduces full employee lifecycle across MANAGER, STAFF, OPERATOR, and MECHANIC (incl. reset invalidation)', async () => {
+    const ownerLogin = await request(app)
+      .post('/api/auth/login')
+      .send({ phone: OWNER_PHONE, password: OWNER_PASSWORD });
+    expect(ownerLogin.status).toBe(200);
+    const ownerToken = ownerLogin.body.accessToken;
+
+    const specs = [
+      { role: 'MANAGER', phone: '8100000001', fullName: 'Manager Lifecycle' },
+      { role: 'STAFF', phone: '8100000002', fullName: 'Staff Lifecycle' },
+      { role: 'OPERATOR', phone: '8100000003', fullName: 'Operator Lifecycle' },
+      { role: 'MECHANIC', phone: '8100000004', fullName: 'Mechanic Lifecycle' },
+    ];
+
+    for (const s of specs) {
+      // 1. OWNER creates employee account
+      const created = await request(app)
+        .post('/api/users')
+        .set('Authorization', `Bearer ${ownerToken}`)
+        .send({
+          fullName: s.fullName,
+          phone: s.phone,
+          preferredLanguage: 'en',
+          roleCodes: [s.role],
+        });
+      expect(created.status).toBe(201);
+      expect(created.body.user.isActive).toBe(true);
+      expect(created.body.user.verificationStatus).toBe('ACTIVE');
+      expect(created.body.user.mustChangePassword).toBe(true);
+      expect(created.body.user.roles).toEqual([s.role]);
+      expect(created.body.user.phone).toBe(`+91${s.phone}`);
+      const tempPwd1 = created.body.temporaryPassword;
+      expect(tempPwd1).toHaveLength(14);
+
+      // 2. First login with generated temp password (using raw 10-digit input)
+      const firstLogin = await request(app)
+        .post('/api/auth/login')
+        .send({ phone: s.phone, password: tempPwd1 });
+      expect(firstLogin.status).toBe(200);
+      expect(firstLogin.body.user.mustChangePassword).toBe(true);
+      expect(firstLogin.body.user.roles).toEqual([s.role]);
+
+      // 3. Protected endpoint blocked until password is changed
+      const blockedBeforeChange = await request(app)
+        .get('/api/villages/lookup')
+        .set('Authorization', `Bearer ${firstLogin.body.accessToken}`);
+      expect(blockedBeforeChange.status).toBe(403);
+      expect(blockedBeforeChange.body.error.code).toBe('PASSWORD_CHANGE_REQUIRED');
+
+      // 4. OWNER password reset invalidates Temp Password #1 immediately; Temp Password #2 works
+      const resetRes = await request(app)
+        .post(`/api/users/${created.body.user.id}/reset-password`)
+        .set('Authorization', `Bearer ${ownerToken}`);
+      expect(resetRes.status).toBe(200);
+      const tempPwd2 = resetRes.body.temporaryPassword;
+      expect(tempPwd2).not.toBe(tempPwd1);
+
+      const oldTempFails = await request(app)
+        .post('/api/auth/login')
+        .send({ phone: s.phone, password: tempPwd1 });
+      expect(oldTempFails.status).toBe(401);
+      expect(oldTempFails.body.error.code).toBe('INVALID_CREDENTIALS');
+
+      const loginWithTemp2 = await request(app)
+        .post('/api/auth/login')
+        .send({ phone: `+91 ${s.phone}`, password: tempPwd2 });
+      expect(loginWithTemp2.status).toBe(200);
+      expect(loginWithTemp2.body.user.mustChangePassword).toBe(true);
+
+      // 5. Mandatory password change
+      const permPwd = `PermPass!${s.role}26`;
+      const changed = await request(app)
+        .post('/api/auth/change-password')
+        .set('Authorization', `Bearer ${loginWithTemp2.body.accessToken}`)
+        .send({
+          currentPassword: tempPwd2,
+          newPassword: permPwd,
+          confirmNewPassword: permPwd,
+        });
+      expect(changed.status).toBe(200);
+      expect(changed.body.user.mustChangePassword).toBe(false);
+
+      // 6. Subsequent login with permanent password succeeds; tempPwd2 no longer works
+      const temp2Dead = await request(app)
+        .post('/api/auth/login')
+        .send({ phone: s.phone, password: tempPwd2 });
+      expect(temp2Dead.status).toBe(401);
+
+      const permLogin = await request(app)
+        .post('/api/auth/login')
+        .send({ phone: s.phone, password: permPwd });
+      expect(permLogin.status).toBe(200);
+      expect(permLogin.body.user.mustChangePassword).toBe(false);
+      expect(permLogin.body.user.roles).toEqual([s.role]);
+
+      // 7. Role-based post-login access check
+      const lookupAfter = await request(app)
+        .get('/api/villages/lookup')
+        .set('Authorization', `Bearer ${permLogin.body.accessToken}`);
+      expect(lookupAfter.status).toBe(200);
+
+      // Newly created OPERATOR account has no auto-created operators business row yet
+      if (s.role === 'OPERATOR') {
+        const myOp = await request(app)
+          .get('/api/operators/me')
+          .set('Authorization', `Bearer ${permLogin.body.accessToken}`);
+        expect(myOp.status).toBe(200);
+        expect(myOp.body.operator).toBeNull();
+      }
+    }
+  }, 15_000);
+
+  it('returns PHONE_ALREADY_REGISTERED on concurrent duplicate farmer registration', async () => {
+    const payload = {
+      fullName: 'Concurrent Farmer',
+      phone: '9800000088',
+      villageName: 'Sanwer',
+      password: 'FarmerPassword!1',
+      confirmPassword: 'FarmerPassword!1',
+    };
+    const [r1, r2] = await Promise.all([
+      request(app).post('/api/auth/register').send(payload),
+      request(app).post('/api/auth/register').send(payload),
+    ]);
+    expect([r1.status, r2.status].sort()).toEqual([201, 409]);
+    const conflict = r1.status === 409 ? r1 : r2;
+    expect(conflict.body.error.code).toBe('PHONE_ALREADY_REGISTERED');
   });
 
   it('enforces append-only auth_audit_logs with zero credentials', async () => {

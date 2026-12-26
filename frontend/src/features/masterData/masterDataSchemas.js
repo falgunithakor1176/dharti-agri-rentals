@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isValidPhoneInput } from '../../lib/phone.js';
 
 const optionalDecimal = ({ min, max, label, maxDecimals = 6 }) =>
   z
@@ -53,7 +54,7 @@ export const farmerFormSchema = z.object({
   phone: z
     .string()
     .trim()
-    .refine((v) => v.replace(/\D/g, '').length >= 10, 'Enter a valid 10-digit mobile number'),
+    .refine(isValidPhoneInput, 'Enter a valid 10-digit Indian mobile number starting with 6–9'),
   villageId: z.string().regex(/^\d+$/, 'Please select a home village'),
   preferredLanguage: z.enum(['en', 'hi']),
   phoneOwnerNote: z.string().trim().max(200),

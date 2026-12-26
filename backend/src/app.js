@@ -162,7 +162,7 @@ export function createApp({ db = getPool(), env = getEnv(), logger = defaultLogg
   const jobsService = createJobsService({ db });
   app.use('/api/jobs', createJobsRouter({ jobsService, authenticate }));
 
-  const billingService = createBillingService({ db });
+  const billingService = createBillingService({ db, env });
   app.use('/api/billing', createBillingRouter({ billingService, authenticate }));
 
   app.use(notFoundHandler);

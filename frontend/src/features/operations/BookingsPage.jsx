@@ -10,6 +10,8 @@ import {
   Loader2,
   Play,
   Plus,
+  Search,
+  X,
   XCircle,
 } from 'lucide-react';
 import { useAuth } from '@/features/auth/authContext';
@@ -25,6 +27,7 @@ import { useDebouncedValue } from '@/features/masterData/useDebouncedValue';
 import { listFarmersRequest, listFieldsByFarmerRequest } from '@/features/masterData/masterDataApi';
 import { listServicesRequest } from '@/features/fleet/fleetApi';
 import {
+  assistedStartJobRequest,
   cancelBookingRequest,
   createBookingRequest,
   getAvailabilityRequest,
@@ -36,6 +39,7 @@ import {
   scheduleBookingRequest,
   startJobRequest,
 } from './opsApi';
+import { getIstDateInput, istDateTimeInputToIso, toIstDateTimeInput } from '@/lib/dateTime';
 
 const STATUS_BADGE = {
   PENDING: { tone: 'amber', label: 'In Queue' },
@@ -46,25 +50,20 @@ const STATUS_BADGE = {
 };
 
 function defaultSlotTimes() {
-  const s = new Date();
-  s.setDate(s.getDate() + 1);
-  s.setHours(8, 0, 0, 0);
-  const e = new Date(s.getTime() + 3 * 3600_000);
-  const toLocal = (d) => {
-    const pad = (n) => String(n).padStart(2, '0');
-    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
-  };
-  return { start: toLocal(s), end: toLocal(e) };
+  const s = new Date(Date.now() + 24 * 3600_000);
+  const sDay = getIstDateInput(s);
+  return { start: `${sDay}T08:00`, end: `${sDay}T11:00` };
 }
 
 export default function BookingsPage() {
   const { hasPermission, hasRole } = useAuth();
-  const isDesk = hasRole('OWNER') || hasRole('MANAGER') || hasRole('STAFF');
+  const isSupervisor = hasRole('OWNER') || hasRole('MANAGER');
+  const isDesk = isSupervisor || hasRole('STAFF');
   const isFarmerOnly = hasRole('FARMER') && !isDesk;
   const isOperatorOnly = hasRole('OPERATOR') && !isDesk;
   const canSchedule = hasPermission('schedule:manage');
   const canOverride = hasPermission('queue:override');
-  const canStartJob = hasPermission('jobs:execute');
+  const canOperatorStart = isOperatorOnly && hasPermission('jobs:execute');
   const queryClient = useQueryClient();
 
   const [tab, setTab] = useState('queue');
@@ -77,12 +76,13 @@ export default function BookingsPage() {
   // Create Booking Drawer
   const [createOpen, setCreateOpen] = useState(false);
   const [farmerSearch, setFarmerSearch] = useState('');
+  const [selectedFarmer, setSelectedFarmer] = useState(null);
   const debouncedFarmerSearch = useDebouncedValue(farmerSearch, 250);
   const [newBooking, setNewBooking] = useState({
     farmerId: '',
     fieldId: '',
     serviceId: '',
-    preferredDate: new Date().toISOString().slice(0, 10),
+    preferredDate: getIstDateInput(),
     source: 'DESK',
     notes: '',
   });
@@ -98,14 +98,19 @@ export default function BookingsPage() {
   const [selectedEqIds, setSelectedEqIds] = useState([]);
   const [selectedOpId, setSelectedOpId] = useState('');
   const [schedReason, setSchedReason] = useState('');
+  const [allowPast, setAllowPast] = useState(false);
   const [schedError, setSchedError] = useState('');
 
-  // Priority Override / Cancel / Start Job
+  // Priority Override / Cancel / Start Job (Normal Operator vs Assisted Supervisor)
   const [overrideTarget, setOverrideTarget] = useState(null);
   const [overrideRank, setOverrideRank] = useState('10');
   const [cancelTarget, setCancelTarget] = useState(null);
   const [startTarget, setStartTarget] = useState(null);
+  const [isAssistedStart, setIsAssistedStart] = useState(false);
   const [startMeter, setStartMeter] = useState('');
+  const [startReason, setStartReason] = useState('');
+  const [confirmOnBehalf, setConfirmOnBehalf] = useState(false);
+  const [allowEarlyStart, setAllowEarlyStart] = useState(false);
   const [startError, setStartError] = useState('');
 
   const bookingsQuery = useQuery({
@@ -135,8 +140,9 @@ export default function BookingsPage() {
 
   const farmersSearchQuery = useQuery({
     queryKey: ['farmers', 'picker', debouncedFarmerSearch],
-    queryFn: ({ signal }) => listFarmersRequest({ search: debouncedFarmerSearch, status: 'active', page: 1, limit: 15 }, { signal }),
-    enabled: createOpen && isDesk,
+    queryFn: ({ signal }) => listFarmersRequest({ search: debouncedFarmerSearch, status: 'active', page: 1, limit: 20 }, { signal }),
+    enabled: createOpen && isDesk && !selectedFarmer,
+    placeholderData: (prev) => prev,
   });
 
   const farmerFieldsQuery = useQuery({
@@ -145,15 +151,22 @@ export default function BookingsPage() {
     enabled: createOpen && isDesk && Boolean(newBooking.farmerId),
   });
 
-  const availEnabled = Boolean(schedTarget && slotStart && slotEnd && new Date(slotEnd) > new Date(slotStart));
+  const availEnabled = Boolean(
+    schedTarget &&
+      slotStart &&
+      slotEnd &&
+      istDateTimeInputToIso(slotEnd) &&
+      istDateTimeInputToIso(slotStart) &&
+      new Date(istDateTimeInputToIso(slotEnd)) > new Date(istDateTimeInputToIso(slotStart))
+  );
   const availQuery = useQuery({
-    queryKey: ['bookings', 'availability', schedTarget?.serviceId, slotStart, slotEnd, bufferMins],
+    queryKey: ['bookings', 'availability', schedTarget?.serviceId, slotStart, slotEnd, bufferMins, isReschedule ? schedTarget?.activeSlot?.id : null],
     queryFn: ({ signal }) =>
       getAvailabilityRequest(
         {
           serviceId: schedTarget.serviceId,
-          startAt: new Date(slotStart).toISOString(),
-          endAt: new Date(slotEnd).toISOString(),
+          startAt: istDateTimeInputToIso(slotStart),
+          endAt: istDateTimeInputToIso(slotEnd),
           travelBufferMins: Number(bufferMins) || 30,
         },
         { signal }
@@ -181,6 +194,8 @@ export default function BookingsPage() {
     onSuccess: () => {
       setCreateOpen(false);
       setCreateError('');
+      setSelectedFarmer(null);
+      setFarmerSearch('');
       invalidateAll();
     },
     onError: (err) => setCreateError(err.message || 'Could not create booking.'),
@@ -189,12 +204,13 @@ export default function BookingsPage() {
   const schedMutation = useMutation({
     mutationFn: () => {
       const payload = {
-        startAt: new Date(slotStart).toISOString(),
-        endAt: new Date(slotEnd).toISOString(),
+        startAt: istDateTimeInputToIso(slotStart),
+        endAt: istDateTimeInputToIso(slotEnd),
         travelBufferMins: Number(bufferMins) || 30,
         equipmentIds: selectedEqIds,
         operatorId: selectedOpId || null,
         reason: schedReason.trim() || null,
+        allowPast,
       };
       return isReschedule
         ? rescheduleBookingRequest(schedTarget.id, payload)
@@ -230,13 +246,25 @@ export default function BookingsPage() {
 
   const startJobMutation = useMutation({
     mutationFn: () =>
-      startJobRequest({
-        bookingId: startTarget.id,
-        startMeter: startMeter.trim() || null,
-      }),
+      isAssistedStart
+        ? assistedStartJobRequest({
+            bookingId: startTarget.id,
+            startMeter: startMeter.trim() || null,
+            confirmOnBehalf,
+            reason: startReason.trim(),
+            allowEarlyStart,
+          })
+        : startJobRequest({
+            bookingId: startTarget.id,
+            startMeter: startMeter.trim() || null,
+          }),
     onSuccess: () => {
       setStartTarget(null);
+      setIsAssistedStart(false);
       setStartMeter('');
+      setStartReason('');
+      setConfirmOnBehalf(false);
+      setAllowEarlyStart(false);
       setStartError('');
       invalidateAll();
     },
@@ -257,12 +285,13 @@ export default function BookingsPage() {
     const t = defaultSlotTimes();
     setSchedTarget(b);
     setIsReschedule(reschedule);
-    setSlotStart(b.activeSlot && reschedule ? b.activeSlot.startAt.slice(0, 16) : t.start);
-    setSlotEnd(b.activeSlot && reschedule ? b.activeSlot.endAt.slice(0, 16) : t.end);
+    setSlotStart(b.activeSlot && reschedule ? toIstDateTimeInput(b.activeSlot.startAt) : t.start);
+    setSlotEnd(b.activeSlot && reschedule ? toIstDateTimeInput(b.activeSlot.endAt) : t.end);
     setBufferMins(String(b.activeSlot?.travelBufferMins ?? 30));
     setSelectedEqIds([]);
     setSelectedOpId('');
     setSchedReason('');
+    setAllowPast(false);
     setSchedError('');
   };
 
@@ -320,8 +349,18 @@ export default function BookingsPage() {
             </p>
             <p className="text-brand-900/65">
               {b.activeSlot.equipment.map((e) => e.assetCode).join(', ')}
-              {b.activeSlot.operator ? ` · ${b.activeSlot.operator.fullName}` : ''}
+              {b.activeSlot.operator ? (
+                <>
+                  {' '}· {b.activeSlot.operator.fullName}{' '}
+                  <span className="text-[10px] font-medium text-brand-900/50">
+                    ({b.activeSlot.operator.hasLogin ? 'Linked' : 'Offline'})
+                  </span>
+                </>
+              ) : null}
             </p>
+            {b.activeSlot.isHistoricalEntry && (
+              <StatusBadge tone="slate">Historical</StatusBadge>
+            )}
           </div>
         ) : (
           <span className="text-xs text-brand-900/50">Unscheduled</span>
@@ -365,12 +404,16 @@ export default function BookingsPage() {
               <ArrowUpCircle className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
           )}
-          {b.status === 'SCHEDULED' && canStartJob && (
+          {b.status === 'SCHEDULED' && canOperatorStart && (
             <button
               type="button"
               onClick={() => {
                 const metered = b.activeSlot?.equipment?.find((e) => e.tracksHours);
+                setIsAssistedStart(false);
                 setStartMeter(metered?.currentHours ?? '');
+                setStartReason('');
+                setConfirmOnBehalf(false);
+                setAllowEarlyStart(false);
                 setStartError('');
                 setStartTarget(b);
               }}
@@ -378,6 +421,26 @@ export default function BookingsPage() {
             >
               <Play className="h-3.5 w-3.5" aria-hidden="true" />
               Start Job
+            </button>
+          )}
+          {b.status === 'SCHEDULED' && isSupervisor && (
+            <button
+              type="button"
+              onClick={() => {
+                const metered = b.activeSlot?.equipment?.find((e) => e.tracksHours);
+                setIsAssistedStart(true);
+                setStartMeter(metered?.currentHours ?? '');
+                setStartReason('');
+                setConfirmOnBehalf(false);
+                setAllowEarlyStart(false);
+                setStartError('');
+                setStartTarget(b);
+              }}
+              className="inline-flex h-8 items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-2.5 text-xs font-semibold text-amber-900 hover:bg-amber-100"
+              title="Start on behalf of the assigned operator (audited)"
+            >
+              <Play className="h-3 w-3" aria-hidden="true" />
+              Assisted Start
             </button>
           )}
           {b.status === 'SCHEDULED' && canSchedule && (
@@ -428,10 +491,13 @@ export default function BookingsPage() {
                   farmerId: '',
                   fieldId: '',
                   serviceId: '',
-                  preferredDate: new Date().toISOString().slice(0, 10),
+                  preferredDate: getIstDateInput(),
                   source: isFarmerOnly ? 'FARMER_PORTAL' : 'DESK',
                   notes: '',
                 });
+                setSelectedFarmer(null);
+                setFarmerSearch('');
+                setCreateError('');
                 setCreateOpen(true);
               }}
               className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-brand-600 px-4 text-sm font-semibold text-white hover:bg-brand-700"
@@ -564,26 +630,130 @@ export default function BookingsPage() {
           {isDesk && (
             <>
               <div>
-                <label className="mb-1 block text-xs font-semibold uppercase text-brand-900/70">Search &amp; Select Farmer *</label>
-                <input
-                  type="search"
-                  value={farmerSearch}
-                  onChange={(e) => setFarmerSearch(e.target.value)}
-                  placeholder="Type farmer name or phone..."
-                  className="mb-2 h-10 w-full rounded-xl border border-border-subtle bg-white px-3 text-sm"
-                />
-                <select
-                  value={newBooking.farmerId}
-                  onChange={(e) => setNewBooking((b) => ({ ...b, farmerId: e.target.value, fieldId: '' }))}
-                  className="h-11 w-full rounded-xl border border-border-subtle bg-white px-3 text-sm"
-                >
-                  <option value="">Select farmer...</option>
-                  {(farmersSearchQuery.data?.farmers || []).map((f) => (
-                    <option key={f.id} value={f.id}>
-                      {f.fullName} · {f.phone} ({f.villageName})
-                    </option>
-                  ))}
-                </select>
+                <label className="mb-1 block text-xs font-semibold uppercase text-brand-900/70">
+                  Search &amp; Select Farmer *
+                </label>
+
+                {selectedFarmer ? (
+                  <div className="flex items-center justify-between gap-3 rounded-xl border border-brand-200 bg-brand-50/70 px-3.5 py-2.5">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <p className="truncate text-sm font-semibold text-brand-900">
+                          {selectedFarmer.fullName}
+                        </p>
+                        <StatusBadge tone={selectedFarmer.hasLogin ? 'green' : 'slate'}>
+                          {selectedFarmer.hasLogin ? 'Linked' : 'Offline'}
+                        </StatusBadge>
+                      </div>
+                      <p className="truncate text-xs text-brand-900/70">
+                        #{selectedFarmer.id} · {selectedFarmer.phone} · {selectedFarmer.villageName}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedFarmer(null);
+                        setNewBooking((b) => ({ ...b, farmerId: '', fieldId: '' }));
+                      }}
+                      className="shrink-0 rounded-lg border border-brand-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-brand-800 hover:bg-brand-50"
+                    >
+                      Change
+                    </button>
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    <div className="relative">
+                      <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-brand-900/45" aria-hidden="true" />
+                      <input
+                        type="search"
+                        value={farmerSearch}
+                        onChange={(e) => setFarmerSearch(e.target.value)}
+                        placeholder="Type name, phone (full/partial), village, or #ID..."
+                        autoComplete="off"
+                        className="h-10 w-full rounded-xl border border-border-subtle bg-white pl-9 pr-9 text-sm focus:border-brand-600 focus:outline-none"
+                      />
+                      {farmerSearch && (
+                        <button
+                          type="button"
+                          onClick={() => setFarmerSearch('')}
+                          aria-label="Clear farmer search"
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-brand-900/45 hover:text-brand-900"
+                        >
+                          <X className="h-4 w-4" aria-hidden="true" />
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="overflow-hidden rounded-xl border border-border-subtle bg-white">
+                      <div className="flex items-center justify-between border-b border-border-subtle bg-surface-muted/40 px-3 py-1.5 text-[11px] text-brand-900/65">
+                        <span>
+                          {farmersSearchQuery.isFetching ? (
+                            <span className="inline-flex items-center gap-1.5">
+                              <Loader2 className="h-3 w-3 animate-spin text-brand-600" aria-hidden="true" />
+                              Searching farmers...
+                            </span>
+                          ) : farmersSearchQuery.isError ? (
+                            <span className="font-medium text-red-700">Failed to load farmers</span>
+                          ) : (
+                            <>
+                              Showing{' '}
+                              <strong className="text-brand-900">
+                                {(farmersSearchQuery.data?.farmers || []).length}
+                              </strong>{' '}
+                              of{' '}
+                              <strong className="text-brand-900">
+                                {(farmersSearchQuery.data?.pagination?.total ?? 0).toLocaleString('en-IN')}
+                              </strong>{' '}
+                              {debouncedFarmerSearch.trim() ? 'matching farmers' : 'active farmers'}
+                            </>
+                          )}
+                        </span>
+                        {!debouncedFarmerSearch.trim() && (
+                          <span className="hidden sm:inline">Type to narrow down</span>
+                        )}
+                      </div>
+
+                      <div className={`max-h-56 overflow-y-auto divide-y divide-border-subtle/70 ${farmersSearchQuery.isFetching ? 'opacity-70' : ''}`}>
+                        {(farmersSearchQuery.data?.farmers || []).length === 0 ? (
+                          <p className="px-3 py-5 text-center text-xs text-brand-900/55">
+                            {farmersSearchQuery.isLoading
+                              ? 'Loading farmers...'
+                              : farmersSearchQuery.isError
+                                ? 'Could not search farmers. Please try again.'
+                                : `No active farmers matched "${debouncedFarmerSearch.trim()}".`}
+                          </p>
+                        ) : (
+                          (farmersSearchQuery.data?.farmers || []).map((f) => (
+                            <button
+                              key={f.id}
+                              type="button"
+                              onClick={() => {
+                                setSelectedFarmer(f);
+                                setNewBooking((b) => ({ ...b, farmerId: f.id, fieldId: '' }));
+                              }}
+                              className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-sm transition hover:bg-brand-50/70"
+                            >
+                              <div className="min-w-0">
+                                <p className="truncate font-medium text-brand-900">{f.fullName}</p>
+                                <p className="truncate text-xs text-brand-900/60">
+                                  {f.phone} · {f.villageName}
+                                </p>
+                              </div>
+                              <div className="flex shrink-0 items-center gap-2">
+                                <StatusBadge tone={f.hasLogin ? 'green' : 'slate'}>
+                                  {f.hasLogin ? 'Linked' : 'Offline'}
+                                </StatusBadge>
+                                <span className="text-[11px] font-medium text-brand-900/45">
+                                  #{f.id}
+                                </span>
+                              </div>
+                            </button>
+                          ))
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
 
               {newBooking.farmerId && (
@@ -778,13 +948,24 @@ export default function BookingsPage() {
             </div>
           ) : null}
 
-          <input
-            type="text"
-            placeholder={isReschedule ? 'Reason (e.g. Rain delay)' : 'Schedule note (optional)'}
-            value={schedReason}
-            onChange={(e) => setSchedReason(e.target.value)}
-            className="h-10 w-full rounded-xl border border-border-subtle bg-white px-3 text-sm"
-          />
+          <div className="space-y-2">
+            <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-brand-900">
+              <input
+                type="checkbox"
+                checked={allowPast}
+                onChange={(e) => setAllowPast(e.target.checked)}
+                className="h-4 w-4 rounded border-border-subtle text-brand-600"
+              />
+              <span>Historical / past slot entry (requires reason below; times are in IST)</span>
+            </label>
+            <input
+              type="text"
+              placeholder={allowPast ? 'Mandatory reason for past/historical entry *' : isReschedule ? 'Reason (e.g. Rain delay)' : 'Schedule note (optional)'}
+              value={schedReason}
+              onChange={(e) => setSchedReason(e.target.value)}
+              className="h-10 w-full rounded-xl border border-border-subtle bg-white px-3 text-sm"
+            />
+          </div>
 
           <div className="flex justify-end gap-2 border-t border-border-subtle pt-4">
             <button type="button" onClick={() => setSchedTarget(null)} className="inline-flex min-h-11 items-center rounded-xl border border-border-subtle bg-white px-4 text-sm font-semibold">
@@ -792,7 +973,12 @@ export default function BookingsPage() {
             </button>
             <button
               type="button"
-              disabled={selectedEqIds.length === 0 || (schedTarget?.needsOperator && !selectedOpId) || schedMutation.isPending}
+              disabled={
+                selectedEqIds.length === 0 ||
+                (schedTarget?.needsOperator && !selectedOpId) ||
+                (allowPast && schedReason.trim().length < 3) ||
+                schedMutation.isPending
+              }
               onClick={() => schedMutation.mutate()}
               className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-brand-600 px-5 text-sm font-semibold text-white hover:bg-brand-700 disabled:opacity-60"
             >
@@ -803,19 +989,90 @@ export default function BookingsPage() {
         </div>
       </FormDrawer>
 
-      {/* Start Job Drawer */}
-      <FormDrawer open={Boolean(startTarget)} title={`Start Job — ${startTarget?.bookingNo || ''}`} onClose={() => setStartTarget(null)}>
+      {/* Start Job Drawer (Normal Operator vs Assisted Supervisor) */}
+      <FormDrawer
+        open={Boolean(startTarget)}
+        title={
+          startTarget
+            ? `${isAssistedStart ? 'Assisted Start' : 'Start Job'} — ${startTarget.bookingNo}`
+            : ''
+        }
+        subtitle={
+          startTarget && isAssistedStart
+            ? `On behalf of: ${startTarget.activeSlot?.operator?.fullName || 'Assigned Operator'} (${startTarget.activeSlot?.operator?.hasLogin ? 'Linked login' : 'Offline operator'})`
+            : startTarget
+              ? `${startTarget.serviceName} · ${startTarget.farmerName}`
+              : ''
+        }
+        onClose={() => setStartTarget(null)}
+      >
         <div className="space-y-4">
-          {startError && <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-800">{startError}</div>}
+          {startError && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-800">{startError}</div>}
+
+          {isAssistedStart && startTarget?.activeSlot?.operator?.hasLogin && (
+            <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+              Note: <strong>{startTarget.activeSlot.operator.fullName}</strong> has a linked login account and can normally start this job from their own workspace. Only use Assisted Start when intervening on their behalf.
+            </div>
+          )}
+
           <div>
             <label className="mb-1 block text-xs font-semibold uppercase text-brand-900/70">Start Engine Meter Reading (if metered)</label>
             <input type="text" inputMode="decimal" value={startMeter} onChange={(e) => setStartMeter(e.target.value)} placeholder="e.g. 420.00" className="h-11 w-full rounded-xl border border-border-subtle bg-white px-3 text-sm" />
           </div>
+
+          {isAssistedStart && (
+            <>
+              <div>
+                <label className="mb-1 block text-xs font-semibold uppercase text-brand-900/70">Reason for Assisted Start *</label>
+                <input
+                  type="text"
+                  value={startReason}
+                  onChange={(e) => setStartReason(e.target.value)}
+                  placeholder="e.g. Operator phone dead / offline field entry"
+                  className="h-10 w-full rounded-xl border border-border-subtle bg-white px-3 text-sm"
+                />
+              </div>
+
+              <label className="flex cursor-pointer items-center gap-2.5 rounded-xl border border-border-subtle bg-surface-muted/40 p-3 text-xs font-medium text-brand-900">
+                <input
+                  type="checkbox"
+                  checked={allowEarlyStart}
+                  onChange={(e) => setAllowEarlyStart(e.target.checked)}
+                  className="h-4 w-4 rounded border-border-subtle text-brand-600"
+                />
+                <span>Allow early start override (if scheduled &gt; 60 min from now)</span>
+              </label>
+
+              <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50/70 p-3 text-xs font-medium text-amber-950">
+                <input
+                  type="checkbox"
+                  checked={confirmOnBehalf}
+                  onChange={(e) => setConfirmOnBehalf(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 rounded border-amber-400 text-amber-700"
+                />
+                <span>
+                  I confirm I am starting this job on behalf of{' '}
+                  <strong>{startTarget?.activeSlot?.operator?.fullName || 'the assigned operator'}</strong>. My user account will be recorded separately in the audit log.
+                </span>
+              </label>
+            </>
+          )}
+
           <div className="flex justify-end gap-2 border-t border-border-subtle pt-4">
             <button type="button" onClick={() => setStartTarget(null)} className="inline-flex min-h-10 items-center rounded-xl border border-border-subtle bg-white px-4 text-sm font-semibold">Cancel</button>
-            <button type="button" disabled={startJobMutation.isPending} onClick={() => startJobMutation.mutate()} className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-brand-600 px-4 text-sm font-semibold text-white hover:bg-brand-700 disabled:opacity-60">
+            <button
+              type="button"
+              disabled={
+                startJobMutation.isPending ||
+                (isAssistedStart && (!confirmOnBehalf || startReason.trim().length < 3))
+              }
+              onClick={() => startJobMutation.mutate()}
+              className={`inline-flex min-h-10 items-center gap-1.5 rounded-xl px-4 text-sm font-semibold text-white disabled:opacity-60 ${
+                isAssistedStart ? 'bg-amber-700 hover:bg-amber-800' : 'bg-brand-600 hover:bg-brand-700'
+              }`}
+            >
               {startJobMutation.isPending && <Loader2 className="h-4 w-4 animate-spin" />}
-              Start Field Job
+              {isAssistedStart ? 'Start on Behalf of Operator' : 'Start Field Job'}
             </button>
           </div>
         </div>

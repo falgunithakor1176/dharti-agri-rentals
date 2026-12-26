@@ -5,6 +5,7 @@ import {
   createEquipmentSchema,
   equipmentIdParamSchema,
   equipmentReasonSchema,
+  equipmentRequiredReasonSchema,
   listEquipmentQuerySchema,
   updateEquipmentSchema,
 } from './equipment.schemas.js';
@@ -50,7 +51,28 @@ export function createEquipmentRouter({ equipmentService, authenticate }) {
     validate({ params: equipmentIdParamSchema, body: updateEquipmentSchema }),
     async (req, res) => {
       res.status(200).json({
-        equipment: await equipmentService.update(req.validatedParams.id, req.validatedBody, req.auth.userId),
+        equipment: await equipmentService.update(
+          req.validatedParams.id,
+          req.validatedBody,
+          req.auth.userId,
+          req.auth.roles
+        ),
+      });
+    }
+  );
+
+  // Explicit Owner-only restoration for RETIRED -> IN_SERVICE (blocked on ordinary PATCH)
+  router.patch(
+    '/:id/restore',
+    requireAnyRole('OWNER'),
+    validate({ params: equipmentIdParamSchema, body: equipmentRequiredReasonSchema }),
+    async (req, res) => {
+      res.status(200).json({
+        equipment: await equipmentService.restoreFromRetired(
+          req.validatedParams.id,
+          req.validatedBody.reason,
+          req.auth.userId
+        ),
       });
     }
   );

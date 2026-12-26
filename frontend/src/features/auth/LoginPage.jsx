@@ -142,7 +142,7 @@ export default function LoginPage() {
                     id="login-phone"
                     type="tel"
                     inputMode="tel"
-                    autoComplete="username"
+                    autoComplete="tel-national"
                     placeholder={t.login.phonePlaceholder}
                     aria-invalid={Boolean(errors.phone)}
                     className="h-11 w-full bg-white px-3 text-sm text-brand-900 placeholder:text-slate-400 focus:outline-none"

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Loader2, X } from 'lucide-react';
+import { useLanguage } from '@/i18n/LanguageContext';
 
 export default function ConfirmDialog({
   open,
@@ -16,6 +17,8 @@ export default function ConfirmDialog({
   onConfirm,
   onClose,
 }) {
+  const { lang } = useLanguage();
+  const isHi = lang === 'hi';
   const [reason, setReason] = useState('');
   const [reasonError, setReasonError] = useState('');
 
@@ -45,7 +48,9 @@ export default function ConfirmDialog({
   function handleConfirm() {
     const trimmed = reason.trim();
     if (requireReason && trimmed.length < 3) {
-      setReasonError('Please enter at least 3 characters.');
+      setReasonError(
+        isHi ? 'कृपया कम से कम 3 अक्षर दर्ज करें।' : 'Please enter at least 3 characters.'
+      );
       return;
     }
     onConfirm(trimmed || undefined);
@@ -63,7 +68,7 @@ export default function ConfirmDialog({
           type="button"
           onClick={onClose}
           disabled={isPending}
-          aria-label="Close dialog"
+          aria-label={isHi ? 'संवाद बंद करें' : 'Close dialog'}
           className="absolute right-4 top-4 flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-surface-muted hover:text-brand-900"
         >
           <X className="h-4 w-4" aria-hidden="true" />

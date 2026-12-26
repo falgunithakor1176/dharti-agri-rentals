@@ -49,6 +49,7 @@ describe('Module 02B & 02C — Fleet, Services/Rates & Operators (dharti_agri_te
   let db;
   let app;
   let owner;
+  let manager;
   let staff;
   let operator;
   let farmer;
@@ -99,6 +100,7 @@ describe('Module 02B & 02C — Fleet, Services/Rates & Operators (dharti_agri_te
 
     app = createApp({ db, env, logger: createLogger('silent'), rateLimitOptions: { windowMs: 60000, max: 500 } });
     owner = await loginAs(app, OWNER_PHONE, OWNER_PASSWORD);
+    manager = await createEmployeeAndLogin(app, owner.token, { fullName: 'Fleet Manager', phone: '9900000305', roleCode: 'MANAGER' });
     staff = await createEmployeeAndLogin(app, owner.token, { fullName: 'Desk Staff', phone: '9900000302', roleCode: 'STAFF' });
     operator = await createEmployeeAndLogin(app, owner.token, { fullName: 'Op One', phone: '9900000303', roleCode: 'OPERATOR' });
     await request(app).post('/api/auth/register').send({
@@ -158,6 +160,164 @@ describe('Module 02B & 02C — Fleet, Services/Rates & Operators (dharti_agri_te
       .send({ categoryId: tractorCat.id, assetCode: 'TR-09', name: 'Dup Tractor' });
     expect(dup.status).toBe(409);
     expect(dup.body.error.code).toBe('DUPLICATE_ASSET_CODE');
+
+    const unitId = created.body.equipment.id;
+
+    // BUG-08: No-op update (including equivalent decimal '12.5' == '12.50') writes ZERO audit rows
+    const { rows: beforeNoop } = await db.query(
+      `SELECT COUNT(*)::int AS cnt FROM master_data_audit_logs WHERE entity_type = 'EQUIPMENT' AND entity_id = $1`,
+      [unitId]
+    );
+    const noop = await request(app)
+      .patch(`/api/equipment/${unitId}`)
+      .set('Authorization', `Bearer ${owner.token}`)
+      .send({ name: 'Tractor 9', status: 'IN_SERVICE', currentHours: '12.5' });
+    expect(noop.status).toBe(200);
+    const { rows: afterNoop } = await db.query(
+      `SELECT COUNT(*)::int AS cnt FROM master_data_audit_logs WHERE entity_type = 'EQUIPMENT' AND entity_id = $1`,
+      [unitId]
+    );
+    expect(afterNoop[0].cnt).toBe(beforeNoop[0].cnt);
+
+    // BUG-08: Updating descriptive/meter config fields logs full before/after diff
+    const descUpdate = await request(app)
+      .patch(`/api/equipment/${unitId}`)
+      .set('Authorization', `Bearer ${manager.token}`)
+      .send({
+        name: 'Tractor 9 Upgraded',
+        brandModel: 'Swaraj 855',
+        serviceIntervalHours: '250.00',
+        purchaseYear: 2024,
+        notes: 'Front bumper fitted',
+      });
+    expect(descUpdate.status).toBe(200);
+    const { rows: descAudit } = await db.query(
+      `SELECT action, changes, actor_user_id FROM master_data_audit_logs
+        WHERE entity_type = 'EQUIPMENT' AND entity_id = $1 AND action = 'EQUIPMENT_UPDATED'
+        ORDER BY id DESC LIMIT 1`,
+      [unitId]
+    );
+    expect(descAudit).toHaveLength(1);
+    expect(descAudit[0].changes.after).toMatchObject({
+      name: 'Tractor 9 Upgraded',
+      brandModel: 'Swaraj 855',
+      serviceIntervalHours: '250.00',
+      purchaseYear: 2024,
+      notes: 'Front bumper fitted',
+    });
+    expect(descAudit[0].changes.before.name).toBe('Tractor 9');
+
+    // BUG-07: IN_SERVICE -> OUT_OF_SERVICE requires mandatory reason
+    const oosNoReason = await request(app)
+      .patch(`/api/equipment/${unitId}`)
+      .set('Authorization', `Bearer ${manager.token}`)
+      .send({ status: 'OUT_OF_SERVICE' });
+    expect(oosNoReason.status).toBe(400);
+    expect(oosNoReason.body.error.code).toBe('REASON_REQUIRED');
+
+    // MANAGER can mark OUT_OF_SERVICE -> IN_SERVICE with reason
+    const oosOk = await request(app)
+      .patch(`/api/equipment/${unitId}`)
+      .set('Authorization', `Bearer ${manager.token}`)
+      .send({ status: 'OUT_OF_SERVICE', reason: 'Clutch adjustment needed' });
+    expect(oosOk.status).toBe(200);
+    expect(oosOk.body.equipment.status).toBe('OUT_OF_SERVICE');
+
+    const backNoReason = await request(app)
+      .patch(`/api/equipment/${unitId}`)
+      .set('Authorization', `Bearer ${manager.token}`)
+      .send({ status: 'IN_SERVICE' });
+    expect(backNoReason.status).toBe(400);
+
+    const backOk = await request(app)
+      .patch(`/api/equipment/${unitId}`)
+      .set('Authorization', `Bearer ${manager.token}`)
+      .send({ status: 'IN_SERVICE', reason: 'Clutch repaired and tested' });
+    expect(backOk.status).toBe(200);
+
+    // MANAGER cannot retire equipment (OWNER only)
+    const mgrRetire = await request(app)
+      .patch(`/api/equipment/${unitId}`)
+      .set('Authorization', `Bearer ${manager.token}`)
+      .send({ status: 'RETIRED', reason: 'Attempt by manager' });
+    expect(mgrRetire.status).toBe(403);
+    expect(mgrRetire.body.error.code).toBe('OWNER_REQUIRED');
+
+    // OWNER cannot retire without mandatory reason
+    const retireNoReason = await request(app)
+      .patch(`/api/equipment/${unitId}`)
+      .set('Authorization', `Bearer ${owner.token}`)
+      .send({ status: 'RETIRED' });
+    expect(retireNoReason.status).toBe(400);
+    expect(retireNoReason.body.error.code).toBe('REASON_REQUIRED');
+
+    // OWNER can transition OUT_OF_SERVICE -> RETIRED with reason
+    await request(app)
+      .patch(`/api/equipment/${unitId}`)
+      .set('Authorization', `Bearer ${owner.token}`)
+      .send({ status: 'OUT_OF_SERVICE', reason: 'Engine seized' });
+    const retireOk = await request(app)
+      .patch(`/api/equipment/${unitId}`)
+      .set('Authorization', `Bearer ${owner.token}`)
+      .send({ status: 'RETIRED', reason: 'Sold after engine failure' });
+    expect(retireOk.status).toBe(200);
+    expect(retireOk.body.equipment.status).toBe('RETIRED');
+
+    // RETIRED -> OUT_OF_SERVICE and ordinary PATCH RETIRED -> IN_SERVICE are blocked
+    const retToOos = await request(app)
+      .patch(`/api/equipment/${unitId}`)
+      .set('Authorization', `Bearer ${owner.token}`)
+      .send({ status: 'OUT_OF_SERVICE', reason: 'Try repair' });
+    expect(retToOos.status).toBe(409);
+    expect(retToOos.body.error.code).toBe('INVALID_STATUS_TRANSITION');
+
+    const retPatchToIn = await request(app)
+      .patch(`/api/equipment/${unitId}`)
+      .set('Authorization', `Bearer ${owner.token}`)
+      .send({ status: 'IN_SERVICE', reason: 'Try bypass restore' });
+    expect(retPatchToIn.status).toBe(409);
+    expect(retPatchToIn.body.error.code).toBe('INVALID_STATUS_TRANSITION');
+
+    // Reactivating an inactive RETIRED unit must NOT auto-restore operational status
+    await request(app)
+      .patch(`/api/equipment/${unitId}/deactivate`)
+      .set('Authorization', `Bearer ${owner.token}`)
+      .send({ reason: 'Archive retired unit' });
+    const reactivated = await request(app)
+      .patch(`/api/equipment/${unitId}/reactivate`)
+      .set('Authorization', `Bearer ${owner.token}`);
+    expect(reactivated.status).toBe(200);
+    expect(reactivated.body.equipment.isActive).toBe(true);
+    expect(reactivated.body.equipment.status).toBe('RETIRED');
+
+    // Explicit restore endpoint: MANAGER blocked (403), missing reason blocked (400), OWNER ok (200)
+    const mgrRestore = await request(app)
+      .patch(`/api/equipment/${unitId}/restore`)
+      .set('Authorization', `Bearer ${manager.token}`)
+      .send({ reason: 'Manager attempt' });
+    expect(mgrRestore.status).toBe(403);
+
+    const restoreNoReason = await request(app)
+      .patch(`/api/equipment/${unitId}/restore`)
+      .set('Authorization', `Bearer ${owner.token}`)
+      .send({ reason: '' });
+    expect(restoreNoReason.status).toBe(400);
+
+    const restoreOk = await request(app)
+      .patch(`/api/equipment/${unitId}/restore`)
+      .set('Authorization', `Bearer ${owner.token}`)
+      .send({ reason: 'Reconditioned engine installed' });
+    expect(restoreOk.status).toBe(200);
+    expect(restoreOk.body.equipment.status).toBe('IN_SERVICE');
+
+    const { rows: statusAudit } = await db.query(
+      `SELECT action, reason, changes, actor_user_id, created_at FROM master_data_audit_logs
+        WHERE entity_type = 'EQUIPMENT' AND entity_id = $1 AND action IN ('EQUIPMENT_STATUS_CHANGED', 'EQUIPMENT_RESTORED')
+        ORDER BY id DESC`,
+      [unitId]
+    );
+    expect(statusAudit.some((r) => r.action === 'EQUIPMENT_RESTORED' && r.reason === 'Reconditioned engine installed')).toBe(true);
+    expect(statusAudit.every((r) => r.actor_user_id && r.created_at && r.reason)).toBe(true);
   });
 
   it('manages versioned rental rates cleanly and prevents overlapping date windows', async () => {
@@ -224,4 +384,258 @@ describe('Module 02B & 02C — Fleet, Services/Rates & Operators (dharti_agri_te
       .set('Authorization', `Bearer ${owner.token}`);
     expect(cancelled.status).toBe(200);
   });
+
+  it('manages operator account linking, mismatch protection, concurrency races, OWNER-only unlink, and audit logs', async () => {
+    const cats = (await request(app).get('/api/equipment/categories').set('Authorization', `Bearer ${owner.token}`)).body.categories;
+    const tractorCat = cats.find((c) => c.code === 'TRACTOR');
+
+    // Create eligible unlinked OPERATOR users and an inactive OPERATOR user
+    const unlinkedA = await createEmployeeAndLogin(app, owner.token, {
+      fullName: 'Unlinked Op A',
+      phone: '9900000311',
+      roleCode: 'OPERATOR',
+    });
+    const unlinkedB = await createEmployeeAndLogin(app, owner.token, {
+      fullName: 'Unlinked Op B',
+      phone: '9900000312',
+      roleCode: 'OPERATOR',
+    });
+    const unlinkedC = await createEmployeeAndLogin(app, owner.token, {
+      fullName: 'Unlinked Op C',
+      phone: '9900000313',
+      roleCode: 'OPERATOR',
+    });
+    const inactiveOpUser = await createEmployeeAndLogin(app, owner.token, {
+      fullName: 'Inactive Op User',
+      phone: '9900000314',
+      roleCode: 'OPERATOR',
+    });
+    const deactRes = await request(app)
+      .patch(`/api/users/${inactiveOpUser.user.id}/deactivate`)
+      .set('Authorization', `Bearer ${owner.token}`);
+    expect(deactRes.status).toBe(200);
+
+    // GET /api/operators/unlinked-users: RBAC & exact eligibility filter
+    expect((await request(app).get('/api/operators/unlinked-users').set('Authorization', `Bearer ${staff.token}`)).status).toBe(403);
+    expect((await request(app).get('/api/operators/unlinked-users').set('Authorization', `Bearer ${operator.token}`)).status).toBe(403);
+
+    const unlinkedList = await request(app)
+      .get('/api/operators/unlinked-users?limit=50')
+      .set('Authorization', `Bearer ${manager.token}`);
+    expect(unlinkedList.status).toBe(200);
+    const listedIds = unlinkedList.body.users.map((u) => u.id);
+    expect(listedIds).toContain(unlinkedA.user.id);
+    expect(listedIds).toContain(unlinkedB.user.id);
+    expect(listedIds).toContain(unlinkedC.user.id);
+    expect(listedIds).not.toContain(operator.user.id); // already linked
+    expect(listedIds).not.toContain(staff.user.id); // wrong role
+    expect(listedIds).not.toContain(manager.user.id); // wrong role
+    expect(listedIds).not.toContain(farmer.user.id); // wrong role
+    expect(listedIds).not.toContain(inactiveOpUser.user.id); // inactive
+
+    // POST /api/operators/from-user validations & success
+    const fromWrongRole = await request(app)
+      .post('/api/operators/from-user')
+      .set('Authorization', `Bearer ${manager.token}`)
+      .send({ userId: staff.user.id });
+    expect(fromWrongRole.status).toBe(400);
+    expect(fromWrongRole.body.error.code).toBe('NOT_AN_OPERATOR_USER');
+
+    const fromInactive = await request(app)
+      .post('/api/operators/from-user')
+      .set('Authorization', `Bearer ${manager.token}`)
+      .send({ userId: inactiveOpUser.user.id });
+    expect(fromInactive.status).toBe(409);
+    expect(fromInactive.body.error.code).toBe('ENTITY_DEACTIVATED');
+
+    const fromAlreadyLinked = await request(app)
+      .post('/api/operators/from-user')
+      .set('Authorization', `Bearer ${manager.token}`)
+      .send({ userId: operator.user.id });
+    expect(fromAlreadyLinked.status).toBe(409);
+    expect(fromAlreadyLinked.body.error.code).toBe('USER_ALREADY_LINKED');
+
+    // Duplicate phone conflict on from-user
+    const dupPhoneOffline = await request(app)
+      .post('/api/operators')
+      .set('Authorization', `Bearer ${owner.token}`)
+      .send({ fullName: 'Existing Offline Phone', phone: '9900000311', skillCategoryIds: [tractorCat.id] });
+    expect(dupPhoneOffline.status).toBe(201);
+    const fromDupPhone = await request(app)
+      .post('/api/operators/from-user')
+      .set('Authorization', `Bearer ${manager.token}`)
+      .send({ userId: unlinkedA.user.id });
+    expect(fromDupPhone.status).toBe(409);
+    expect(fromDupPhone.body.error.code).toBe('DUPLICATE_OPERATOR');
+
+    // Successful from-user creation for unlinkedB
+    const fromUserOk = await request(app)
+      .post('/api/operators/from-user')
+      .set('Authorization', `Bearer ${manager.token}`)
+      .send({ userId: unlinkedB.user.id, skillCategoryIds: [tractorCat.id] });
+    expect(fromUserOk.status).toBe(201);
+    expect(fromUserOk.body.operator.hasLogin).toBe(true);
+    expect(fromUserOk.body.operator.linkedUser.id).toBe(unlinkedB.user.id);
+    const opFromUserId = fromUserOk.body.operator.id;
+
+    // Create offline operator with DIFFERENT phone than unlinkedC to test phone-mismatch linking
+    const offlineMismatch = await request(app)
+      .post('/api/operators')
+      .set('Authorization', `Bearer ${manager.token}`)
+      .send({ fullName: 'Ramesh Offline Driver', phone: '9900000390', skillCategoryIds: [tractorCat.id] });
+    expect(offlineMismatch.status).toBe(201);
+    const mismatchOpId = offlineMismatch.body.operator.id;
+
+    // Add wage + leave to confirm unlink preserves history
+    const wageRes = await request(app)
+      .post(`/api/operators/${mismatchOpId}/wage-rates`)
+      .set('Authorization', `Bearer ${owner.token}`)
+      .send({ basis: 'DAY', rate: '650.00', effectiveFrom: '2026-01-01' });
+    expect(wageRes.status).toBe(201);
+    const leaveRes = await request(app)
+      .post(`/api/operators/${mismatchOpId}/unavailability`)
+      .set('Authorization', `Bearer ${owner.token}`)
+      .send({ startAt: '2027-02-01T06:00:00Z', endAt: '2027-02-02T18:00:00Z', kind: 'LEAVE', reason: 'Preserved leave' });
+    expect(leaveRes.status).toBe(201);
+
+    // POST /api/operators/:id/link-user negative checks
+    const noConfirm = await request(app)
+      .post(`/api/operators/${mismatchOpId}/link-user`)
+      .set('Authorization', `Bearer ${manager.token}`)
+      .send({ userId: unlinkedC.user.id });
+    expect(noConfirm.status).toBe(400);
+
+    const linkWrongRole = await request(app)
+      .post(`/api/operators/${mismatchOpId}/link-user`)
+      .set('Authorization', `Bearer ${manager.token}`)
+      .send({ userId: staff.user.id, identityConfirmed: true });
+    expect(linkWrongRole.status).toBe(400);
+    expect(linkWrongRole.body.error.code).toBe('NOT_AN_OPERATOR_USER');
+
+    const linkInactiveUser = await request(app)
+      .post(`/api/operators/${mismatchOpId}/link-user`)
+      .set('Authorization', `Bearer ${manager.token}`)
+      .send({ userId: inactiveOpUser.user.id, identityConfirmed: true });
+    expect(linkInactiveUser.status).toBe(409);
+    expect(linkInactiveUser.body.error.code).toBe('ENTITY_DEACTIVATED');
+
+    const linkAlreadyLinkedUser = await request(app)
+      .post(`/api/operators/${mismatchOpId}/link-user`)
+      .set('Authorization', `Bearer ${manager.token}`)
+      .send({ userId: unlinkedB.user.id, identityConfirmed: true });
+    expect(linkAlreadyLinkedUser.status).toBe(409);
+    expect(linkAlreadyLinkedUser.body.error.code).toBe('USER_ALREADY_LINKED');
+
+    // Deactivated operator cannot be linked
+    await db.query(`UPDATE operators SET is_active = false, deactivated_at = now() WHERE id = $1`, [mismatchOpId]);
+    const linkDeactOp = await request(app)
+      .post(`/api/operators/${mismatchOpId}/link-user`)
+      .set('Authorization', `Bearer ${manager.token}`)
+      .send({ userId: unlinkedC.user.id, identityConfirmed: true });
+    expect(linkDeactOp.status).toBe(409);
+    expect(linkDeactOp.body.error.code).toBe('ENTITY_DEACTIVATED');
+    await db.query(`UPDATE operators SET is_active = true, deactivated_at = NULL WHERE id = $1`, [mismatchOpId]);
+
+    // Link with mismatched phone succeeds WITHOUT overwriting either phone or name
+    const mismatchLink = await request(app)
+      .post(`/api/operators/${mismatchOpId}/link-user`)
+      .set('Authorization', `Bearer ${manager.token}`)
+      .send({ userId: unlinkedC.user.id, identityConfirmed: true, reason: 'Verified Aadhar at depot' });
+    expect(mismatchLink.status).toBe(200);
+    expect(mismatchLink.body.operator.fullName).toBe('Ramesh Offline Driver');
+    expect(mismatchLink.body.operator.phone).toBe('+919900000390');
+    expect(mismatchLink.body.operator.linkedUser.fullName).toBe('Unlinked Op C');
+    expect(mismatchLink.body.operator.linkedUser.phone).toBe('+919900000313');
+
+    // Linking an already-linked operator fails
+    const linkAlreadyLinkedOp = await request(app)
+      .post(`/api/operators/${mismatchOpId}/link-user`)
+      .set('Authorization', `Bearer ${manager.token}`)
+      .send({ userId: unlinkedA.user.id, identityConfirmed: true });
+    expect(linkAlreadyLinkedOp.status).toBe(409);
+    expect(linkAlreadyLinkedOp.body.error.code).toBe('OPERATOR_ALREADY_LINKED');
+
+    // DELETE /api/operators/:id/link-user: MANAGER denied, short reason denied, OWNER succeeds & preserves history
+    const mgrUnlink = await request(app)
+      .delete(`/api/operators/${mismatchOpId}/link-user`)
+      .set('Authorization', `Bearer ${manager.token}`)
+      .send({ reason: 'Manager attempt' });
+    expect(mgrUnlink.status).toBe(403);
+
+    const badReason = await request(app)
+      .delete(`/api/operators/${mismatchOpId}/link-user`)
+      .set('Authorization', `Bearer ${owner.token}`)
+      .send({ reason: 'no' });
+    expect(badReason.status).toBe(400);
+
+    const ownerUnlink = await request(app)
+      .delete(`/api/operators/${mismatchOpId}/link-user`)
+      .set('Authorization', `Bearer ${owner.token}`)
+      .send({ reason: 'Operator changed mobile account' });
+    expect(ownerUnlink.status).toBe(200);
+    expect(ownerUnlink.body.operator.userId).toBeNull();
+    expect(ownerUnlink.body.operator.hasLogin).toBe(false);
+    expect(ownerUnlink.body.operator.skills).toHaveLength(1);
+    expect(ownerUnlink.body.operator.currentWages).toHaveLength(1);
+    expect(ownerUnlink.body.operator.upcomingUnavailability).toHaveLength(1);
+
+    // Unlinked login immediately loses /api/operators/me
+    const meAfterUnlink = await request(app)
+      .get('/api/operators/me')
+      .set('Authorization', `Bearer ${unlinkedC.token}`);
+    expect(meAfterUnlink.status).toBe(200);
+    expect(meAfterUnlink.body.operator).toBeNull();
+
+    // Concurrent Race A: 2 users (unlinkedA, unlinkedC) -> 1 operator (mismatchOpId) => [200, 409]
+    const [raceA1, raceA2] = await Promise.all([
+      request(app).post(`/api/operators/${mismatchOpId}/link-user`).set('Authorization', `Bearer ${owner.token}`).send({ userId: unlinkedA.user.id, identityConfirmed: true }),
+      request(app).post(`/api/operators/${mismatchOpId}/link-user`).set('Authorization', `Bearer ${owner.token}`).send({ userId: unlinkedC.user.id, identityConfirmed: true }),
+    ]);
+    expect([raceA1.status, raceA2.status].sort()).toEqual([200, 409]);
+
+    // Unlink winner so both users are free for Race B
+    await request(app)
+      .delete(`/api/operators/${mismatchOpId}/link-user`)
+      .set('Authorization', `Bearer ${owner.token}`)
+      .send({ reason: 'Cleanup before Race B' });
+
+    // Concurrent Race B: 1 user (unlinkedA) -> 2 operators (mismatchOpId, dupPhoneOffline) => [200, 409]
+    const offlineBId = dupPhoneOffline.body.operator.id;
+    const [raceB1, raceB2] = await Promise.all([
+      request(app).post(`/api/operators/${mismatchOpId}/link-user`).set('Authorization', `Bearer ${owner.token}`).send({ userId: unlinkedA.user.id, identityConfirmed: true }),
+      request(app).post(`/api/operators/${offlineBId}/link-user`).set('Authorization', `Bearer ${owner.token}`).send({ userId: unlinkedA.user.id, identityConfirmed: true }),
+    ]);
+    expect([raceB1.status, raceB2.status].sort()).toEqual([200, 409]);
+
+    // Verify audit logs recorded created-from-user, linked (with phoneMatched: false), and unlinked (with reason)
+    const { rows: auditRows } = await db.query(
+      `SELECT entity_id, action, reason, changes
+         FROM master_data_audit_logs
+        WHERE entity_type = 'OPERATOR'
+          AND action IN ('OPERATOR_CREATED_FROM_USER', 'OPERATOR_LINKED_USER', 'OPERATOR_UNLINKED_USER')
+          AND entity_id = ANY($1::bigint[])
+        ORDER BY id ASC`,
+      [[opFromUserId, mismatchOpId, offlineBId]]
+    );
+    expect(auditRows.some((r) => r.action === 'OPERATOR_CREATED_FROM_USER' && String(r.entity_id) === opFromUserId)).toBe(true);
+    expect(
+      auditRows.some(
+        (r) =>
+          r.action === 'OPERATOR_LINKED_USER' &&
+          String(r.entity_id) === mismatchOpId &&
+          r.changes?.after?.phoneMatched === false &&
+          r.changes?.after?.userId === unlinkedC.user.id
+      )
+    ).toBe(true);
+    expect(
+      auditRows.some(
+        (r) =>
+          r.action === 'OPERATOR_UNLINKED_USER' &&
+          String(r.entity_id) === mismatchOpId &&
+          r.reason === 'Operator changed mobile account' &&
+          r.changes?.before?.userId === unlinkedC.user.id &&
+          r.changes?.after?.userId === null
+      )
+    ).toBe(true);
+  }, 15_000);
 });

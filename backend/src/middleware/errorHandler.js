@@ -17,6 +17,17 @@ export function errorHandler(err, req, res, _next) {
     return;
   }
 
+  if (err?.code === '23503') {
+    res.status(409).json({
+      error: {
+        code: 'FOREIGN_KEY_VIOLATION',
+        message: 'Referenced record does not exist or is still in use by related records.',
+      },
+      requestId: req.id,
+    });
+    return;
+  }
+
   if (err?.code === '22P02') {
     res.status(400).json({
       error: {
