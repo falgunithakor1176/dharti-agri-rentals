@@ -1,3 +1,4 @@
+import jwt from 'jsonwebtoken';
 import { describe, it, expect } from 'vitest';
 import { normalizePhone } from '../src/utils/phone.js';
 import {
@@ -23,7 +24,7 @@ import {
 import { registerFarmerSchema, changePasswordSchema } from '../src/modules/auth/auth.schemas.js';
 import { BadRequestError, ForbiddenError, UnauthorizedError } from '../src/utils/errors.js';
 import { recordAuthAudit } from '../src/modules/audit/audit.repository.js';
-import { classifyUserSearch } from '../src/modules/users/users.repository.js';
+import { classifyUserSearch, escapeLikePattern } from '../src/modules/users/users.repository.js';
 
 const testEnv = {
   NODE_ENV: 'test',
@@ -141,6 +142,14 @@ describe('token utilities', () => {
     }
 
     expect(() => verifyAccessToken(`${expired}tamper`, env)).toThrow(UnauthorizedError);
+
+    // Reject JWT signed with the same secret but wrong issuer/audience
+    const wrongAud = jwt.sign(
+      { sub: '1', sid: 's', tv: 1, roles: ['OWNER'] },
+      env.JWT_ACCESS_SECRET,
+      { algorithm: 'HS256', issuer: 'other-service', audience: 'other-api', expiresIn: '15m' }
+    );
+    expect(() => verifyAccessToken(wrongAud, env)).toThrow(UnauthorizedError);
   });
 
   it('generates opaque refresh tokens and 64-char hex SHA-256 hashes', () => {
@@ -252,6 +261,11 @@ describe('classifyUserSearch index routing', () => {
     expect(classifyUserSearch('patid')).toEqual({
       kind: 'text',
       pattern: '%patid%',
+    });
+    expect(escapeLikePattern('100%_a\\b')).toBe('100\\%\\_a\\\\b');
+    expect(classifyUserSearch('%_')).toEqual({
+      kind: 'text',
+      pattern: '%\\%\\_%',
     });
   });
 });

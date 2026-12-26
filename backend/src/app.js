@@ -8,7 +8,7 @@ import { getEnv } from './config/env.js';
 import { logger as defaultLogger } from './config/logger.js';
 import { getPool, checkDbHealth } from './db/pool.js';
 import { createAuthenticate } from './middleware/authenticate.js';
-import { createAuthRateLimiter } from './middleware/rateLimit.js';
+import { createAuthRateLimiter, createRefreshRateLimiter } from './middleware/rateLimit.js';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
 import { createAuthService } from './modules/auth/auth.service.js';
 import { createAuthController } from './modules/auth/auth.controller.js';
@@ -55,10 +55,14 @@ export function createApp({ db = getPool(), env = getEnv(), logger = defaultLogg
 
   const authenticate = createAuthenticate({ db, env });
   const authLimiter = createAuthRateLimiter({ env, ...rateLimitOptions });
+  const refreshLimiter = createRefreshRateLimiter({ env, ...rateLimitOptions });
 
   const authService = createAuthService({ db, env });
   const authController = createAuthController({ authService, env });
-  app.use('/api/auth', createAuthRouter({ authController, authenticate, authLimiter }));
+  app.use(
+    '/api/auth',
+    createAuthRouter({ authController, authenticate, authLimiter, refreshLimiter })
+  );
 
   const usersService = createUsersService({ db, env });
   const usersController = createUsersController({ usersService });

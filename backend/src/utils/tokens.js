@@ -3,6 +3,8 @@ import jwt from 'jsonwebtoken';
 import { UnauthorizedError } from './errors.js';
 
 const JWT_ALGORITHM = 'HS256';
+const JWT_ISSUER = 'dharti-agri-rentals';
+const JWT_AUDIENCE = 'dharti-api';
 
 export function signAccessToken({ userId, sessionId, tokenVersion, roles }, env) {
   // Keep payload minimal — no phone number, email, password hash, or permissions bloat.
@@ -16,6 +18,8 @@ export function signAccessToken({ userId, sessionId, tokenVersion, roles }, env)
     env.JWT_ACCESS_SECRET,
     {
       algorithm: JWT_ALGORITHM,
+      issuer: JWT_ISSUER,
+      audience: JWT_AUDIENCE,
       expiresIn: env.JWT_ACCESS_EXPIRES_IN,
     }
   );
@@ -25,6 +29,8 @@ export function verifyAccessToken(token, env) {
   try {
     const payload = jwt.verify(token, env.JWT_ACCESS_SECRET, {
       algorithms: [JWT_ALGORITHM],
+      issuer: JWT_ISSUER,
+      audience: JWT_AUDIENCE,
     });
     if (!payload?.sub || !payload?.sid || typeof payload?.tv !== 'number') {
       throw new UnauthorizedError('Invalid access token payload', 'INVALID_TOKEN');

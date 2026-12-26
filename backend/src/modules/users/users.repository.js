@@ -3,6 +3,14 @@ import { normalizePhone } from '../../utils/phone.js';
 const INTERNAL_ROLE_CODES = ['OWNER', 'MANAGER', 'STAFF', 'OPERATOR', 'MECHANIC'];
 
 /**
+ * Escapes PostgreSQL LIKE/ILIKE wildcard characters so user input like "%" or "_"
+ * is matched literally rather than expanding into a match-all pattern.
+ */
+export function escapeLikePattern(value) {
+  return String(value).replace(/[\\%_]/g, '\\$&');
+}
+
+/**
  * Classifies a raw search query so SQL can target the optimal index:
  * - "42" or "#42" -> exact primary key B-tree lookup (`u.id = $idx`)
  * - full valid phone (10 digits / E.164) -> exact unique B-tree lookup (`u.phone = $idx`)
@@ -33,10 +41,10 @@ export function classifyUserSearch(rawSearch) {
   // Partial phone digits (e.g., "+919200" or "92000") -> text/phone substring
   if (/^\+?[\d\s\-()]+$/.test(trimmed)) {
     const compact = trimmed.replace(/[\s\-()]/g, '');
-    return { kind: 'phone_partial', pattern: `%${compact}%` };
+    return { kind: 'phone_partial', pattern: `%${escapeLikePattern(compact)}%` };
   }
 
-  return { kind: 'text', pattern: `%${trimmed}%` };
+  return { kind: 'text', pattern: `%${escapeLikePattern(trimmed)}%` };
 }
 
 export async function listUsers(
@@ -75,12 +83,12 @@ export async function listUsers(
     conditions.push(`u.phone = $${params.length}`);
   } else if (classified.kind === 'phone_partial') {
     params.push(classified.pattern);
-    conditions.push(`u.phone ILIKE $${params.length}`);
+    conditions.push(`u.phone ILIKE $${params.length} ESCAPE '\\'`);
   } else if (classified.kind === 'text') {
     params.push(classified.pattern);
     const idx = params.length;
     conditions.push(
-      `(u.full_name ILIKE $${idx} OR COALESCE(u.village_name, '') ILIKE $${idx} OR COALESCE(u.email, '') ILIKE $${idx})`
+      `(u.full_name ILIKE $${idx} ESCAPE '\\' OR COALESCE(u.village_name, '') ILIKE $${idx} ESCAPE '\\' OR COALESCE(u.email, '') ILIKE $${idx} ESCAPE '\\')`
     );
   }
 

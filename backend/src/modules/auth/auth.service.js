@@ -119,7 +119,8 @@ export function createAuthService({ db, env }) {
           ipAddress,
           userAgent,
         });
-        throw new UnauthorizedError('Account is deactivated. Contact the owner.', 'ACCOUNT_INACTIVE');
+        // Generic error avoids leaking whether a phone belongs to a deactivated account.
+        throw new UnauthorizedError('Invalid phone number or password', 'INVALID_CREDENTIALS');
       }
 
       if (user.verification_status === 'PENDING_VERIFICATION') {

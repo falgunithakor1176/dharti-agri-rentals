@@ -2,6 +2,10 @@ import { getRefreshCookieOptions } from '../../utils/tokens.js';
 import { ForbiddenError } from '../../utils/errors.js';
 
 function assertTrustedOrigin(req, env) {
+  const secFetchSite = req.get('sec-fetch-site');
+  if (secFetchSite === 'cross-site') {
+    throw new ForbiddenError('Cross-site request blocked', 'CSRF_ORIGIN_BLOCKED');
+  }
   const origin = req.headers.origin;
   if (!origin) return;
   if (!env.corsOrigins.includes(origin)) {

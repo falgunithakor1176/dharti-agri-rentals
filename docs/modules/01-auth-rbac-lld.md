@@ -278,7 +278,7 @@ sequenceDiagram
 ```
 
 ### 4.3 Protected Request Authorization Flow
-1. Extract `Authorization: Bearer <token>`; verify `HS256` signature, expiry, and required claims (`sub`, `sid`, `tv`).
+1. Extract `Authorization: Bearer <token>`; verify `HS256` signature, expiry, `issuer` (`dharti-agri-rentals`), `audience` (`dharti-api`), and required claims (`sub`, `sid`, `tv`).
 2. Execute **one indexed DB lookup** (`getActiveAuthContext`):
    - `auth_sessions.id = sid`, `user_id = sub`, `revoked_at IS NULL`, `expires_at > now()`.
    - `users.id = sub`, `is_active = true`, `token_version = tv`.

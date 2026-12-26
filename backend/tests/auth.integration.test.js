@@ -202,6 +202,14 @@ describe('Auth & RBAC integration (PostgreSQL dharti_agri_test)', () => {
     expect(csrfBlocked.status).toBe(403);
     expect(csrfBlocked.body.error.code).toBe('CSRF_ORIGIN_BLOCKED');
 
+    // Block cross-site Fetch Metadata even when Origin header is omitted
+    const fetchSiteBlocked = await request(app)
+      .post('/api/auth/refresh')
+      .set('Sec-Fetch-Site', 'cross-site')
+      .set('Cookie', cookie1);
+    expect(fetchSiteBlocked.status).toBe(403);
+    expect(fetchSiteBlocked.body.error.code).toBe('CSRF_ORIGIN_BLOCKED');
+
     // Normal rotation
     const r1 = await request(app)
       .post('/api/auth/refresh')
@@ -330,18 +338,36 @@ describe('Auth & RBAC integration (PostgreSQL dharti_agri_test)', () => {
     expect(internalTab.body.users.every((u) => !u.roles.includes('FARMER'))).toBe(true);
     expect(internalTab.body.counts.internal.byRole.OWNER).toBe(1);
 
-    // Deactivate & reactivate farmer account
+    // Deactivate & reactivate farmer account; deactivated login returns generic 401 (no enumeration)
     const deact = await request(app)
       .patch(`/api/users/${reg.body.user.id}/deactivate`)
       .set('Authorization', `Bearer ${ownerLogin.body.accessToken}`);
     expect(deact.status).toBe(200);
     expect(deact.body.user.isActive).toBe(false);
 
+    const inactiveLogin = await request(app)
+      .post('/api/auth/login')
+      .send({ phone: '9800000010', password: 'FarmerPassword!1' });
+    expect(inactiveLogin.status).toBe(401);
+    expect(inactiveLogin.body.error.code).toBe('INVALID_CREDENTIALS');
+
     const react = await request(app)
       .patch(`/api/users/${reg.body.user.id}/reactivate`)
       .set('Authorization', `Bearer ${ownerLogin.body.accessToken}`);
     expect(react.status).toBe(200);
     expect(react.body.user.isActive).toBe(true);
+
+    // Escaped LIKE wildcard search "%" does not return all users
+    const wildcardSearch = await request(app)
+      .get('/api/users?tab=farmers&search=%25')
+      .set('Authorization', `Bearer ${ownerLogin.body.accessToken}`);
+    expect(wildcardSearch.status).toBe(200);
+    expect(wildcardSearch.body.pagination.total).toBe(0);
+
+    // Helmet security headers present and X-Powered-By disabled
+    expect(wildcardSearch.headers['x-content-type-options']).toBe('nosniff');
+    expect(wildcardSearch.headers['x-frame-options']).toBe('SAMEORIGIN');
+    expect(wildcardSearch.headers['x-powered-by']).toBeUndefined();
   });
 
   it('provisions employees with one-time temp password, forces change, supports Owner reset, and lockout', async () => {
