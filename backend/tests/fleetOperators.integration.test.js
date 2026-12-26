@@ -80,7 +80,7 @@ describe('Module 02B & 02C — Fleet, Services/Rates & Operators (dharti_agri_te
     }
 
     await db.query(`
-      DROP TABLE IF EXISTS operator_unavailability, operator_wage_rates, operator_skills, operators, rental_rates, service_requirements, rental_services, equipment, equipment_categories, master_data_audit_logs, fields, farmers, villages, auth_audit_logs, auth_sessions, role_permissions, permissions, user_roles, roles, users, schema_migrations CASCADE;
+      DROP TABLE IF EXISTS payments, invoice_lines, invoices, hour_meter_readings, jobs, operator_assignments, equipment_assignments, schedule_slots, booking_status_history, bookings, booking_groups, operator_unavailability, operator_wage_rates, operator_skills, operators, rental_rates, service_requirements, rental_services, equipment, equipment_categories, master_data_audit_logs, fields, farmers, villages, auth_audit_logs, auth_sessions, role_permissions, permissions, user_roles, roles, users, schema_migrations CASCADE;
       DROP FUNCTION IF EXISTS set_updated_at(), prevent_row_modification() CASCADE;
     `);
 

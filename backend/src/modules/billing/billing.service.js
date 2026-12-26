@@ -1,0 +1,355 @@
+import { withTransaction } from '../../db/pool.js';
+import { BadRequestError, ConflictError, NotFoundError } from '../../utils/errors.js';
+import { recordMasterDataAudit } from '../audit/masterDataAudit.repository.js';
+
+function makeCode(prefix) {
+  const stamp = new Date().toISOString().slice(2, 10).replace(/-/g, '');
+  const rand = Math.floor(1000 + Math.random() * 9000);
+  return `${prefix}-${stamp}-${rand}`;
+}
+
+export function createBillingService({ db }) {
+  return {
+    async listInvoices() {
+      const { rows } = await db.query(`
+        SELECT i.*,
+               b.booking_no,
+               f.full_name AS farmer_name, f.phone AS farmer_phone,
+               v.name AS village_name,
+               s.name AS service_name,
+               vb.paid_amount, vb.balance_due
+          FROM invoices i
+          JOIN v_invoice_balance vb ON vb.invoice_id = i.id
+          JOIN bookings b ON b.id = i.booking_id
+          JOIN farmers f ON f.id = i.farmer_id
+          JOIN villages v ON v.id = f.village_id
+          JOIN rental_services s ON s.id = b.service_id
+         ORDER BY i.id DESC LIMIT 100
+      `);
+
+      const { rows: summaryRows } = await db.query(`
+        SELECT
+          COALESCE(SUM(total_amount) FILTER (WHERE status = 'ISSUED'), 0)::NUMERIC(12,2) AS total_billed,
+          COALESCE(SUM(paid_amount) FILTER (WHERE status = 'ISSUED'), 0)::NUMERIC(12,2) AS total_collected,
+          COALESCE(SUM(balance_due) FILTER (WHERE status = 'ISSUED'), 0)::NUMERIC(12,2) AS total_due
+        FROM v_invoice_balance
+      `);
+      const { rows: depRows } = await db.query(`
+        SELECT COALESCE(SUM(deposit_held), 0)::NUMERIC(12,2) AS deposits_held FROM v_booking_deposit_held
+      `);
+
+      return {
+        invoices: rows.map((r) => ({
+          id: String(r.id),
+          invoiceNo: r.invoice_no,
+          bookingId: String(r.booking_id),
+          bookingNo: r.booking_no,
+          farmerId: String(r.farmer_id),
+          farmerName: r.farmer_name,
+          farmerPhone: r.farmer_phone,
+          villageName: r.village_name,
+          serviceName: r.service_name,
+          status: r.status,
+          issuedAt: r.issued_at,
+          subtotal: r.subtotal,
+          taxRate: r.tax_rate,
+          taxAmount: r.tax_amount,
+          totalAmount: r.total_amount,
+          paidAmount: r.paid_amount,
+          balanceDue: r.balance_due,
+          dueDate: r.due_date,
+          createdAt: r.created_at,
+        })),
+        summary: {
+          totalBilled: summaryRows[0].total_billed,
+          totalCollected: summaryRows[0].total_collected,
+          totalDue: summaryRows[0].total_due,
+          depositsHeld: depRows[0].deposits_held,
+        },
+      };
+    },
+
+    async getInvoiceById(id) {
+      const { rows } = await db.query(
+        `SELECT i.*, b.booking_no, f.full_name AS farmer_name, f.phone AS farmer_phone,
+                v.name AS village_name, s.name AS service_name, vb.paid_amount, vb.balance_due
+           FROM invoices i
+           JOIN v_invoice_balance vb ON vb.invoice_id = i.id
+           JOIN bookings b ON b.id = i.booking_id
+           JOIN farmers f ON f.id = i.farmer_id
+           JOIN villages v ON v.id = f.village_id
+           JOIN rental_services s ON s.id = b.service_id
+          WHERE i.id = $1`,
+        [id]
+      );
+      if (rows.length === 0) throw new NotFoundError('Invoice not found', 'INVOICE_NOT_FOUND');
+
+      const [{ rows: lines }, { rows: payments }] = await Promise.all([
+        db.query('SELECT * FROM invoice_lines WHERE invoice_id = $1 ORDER BY id ASC', [id]),
+        db.query('SELECT * FROM payments WHERE invoice_id = $1 ORDER BY paid_at DESC', [id]),
+      ]);
+
+      const r = rows[0];
+      return {
+        id: String(r.id),
+        invoiceNo: r.invoice_no,
+        bookingId: String(r.booking_id),
+        bookingNo: r.booking_no,
+        farmerId: String(r.farmer_id),
+        farmerName: r.farmer_name,
+        farmerPhone: r.farmer_phone,
+        villageName: r.village_name,
+        serviceName: r.service_name,
+        status: r.status,
+        issuedAt: r.issued_at,
+        subtotal: r.subtotal,
+        taxRate: r.tax_rate,
+        taxAmount: r.tax_amount,
+        totalAmount: r.total_amount,
+        paidAmount: r.paid_amount,
+        balanceDue: r.balance_due,
+        dueDate: r.due_date,
+        lines: lines.map((l) => ({
+          id: String(l.id),
+          lineType: l.line_type,
+          description: l.description,
+          quantity: l.quantity,
+          unit: l.unit,
+          unitRate: l.unit_rate,
+          amount: l.amount,
+        })),
+        payments: payments.map((p) => ({
+          id: String(p.id),
+          receiptNo: p.receipt_no,
+          method: p.method,
+          amount: p.amount,
+          referenceNo: p.reference_no,
+          paidAt: p.paid_at,
+        })),
+      };
+    },
+
+    async createInvoiceFromJob(jobId, { autoIssue = true, dueDate = null, notes = null }, actorUserId) {
+      return withTransaction(async (client) => {
+        const { rows: jRows } = await client.query(
+          `SELECT j.*, b.farmer_id, b.service_id, b.rate_id,
+                  s.name AS service_name, s.billing_unit,
+                  rr.rate AS unit_rate
+             FROM jobs j
+             JOIN bookings b ON b.id = j.booking_id
+             JOIN rental_services s ON s.id = b.service_id
+             JOIN rental_rates rr ON rr.id = b.rate_id
+            WHERE j.id = $1 FOR UPDATE`,
+          [jobId]
+        );
+        if (jRows.length === 0) throw new NotFoundError('Job not found', 'JOB_NOT_FOUND');
+        const job = jRows[0];
+        if (job.status !== 'COMPLETED') {
+          throw new ConflictError('Complete the field job before generating an invoice.', 'JOB_NOT_COMPLETED');
+        }
+
+        const { rows: dup } = await client.query(
+          `SELECT id FROM invoices WHERE booking_id = $1 AND status <> 'CANCELLED' LIMIT 1`,
+          [job.booking_id]
+        );
+        if (dup.length > 0) {
+          throw new ConflictError('An active invoice already exists for this booking.', 'INVOICE_EXISTS');
+        }
+
+        let qty = 0;
+        let unitLabel = job.billing_unit;
+        if (job.billing_unit === 'HOUR') {
+          qty = Number(job.billable_hours ?? job.actual_hours ?? 0);
+        } else if (job.billing_unit === 'ACRE') {
+          qty = Number(job.completed_area_acres ?? 0);
+        } else {
+          qty = Number(job.rental_days ?? 1);
+        }
+        if (!Number.isFinite(qty) || qty <= 0) {
+          throw new BadRequestError(
+            `Cannot compute billable quantity for ${job.billing_unit} service. Update job execution figures first.`,
+            undefined,
+            'INVALID_BILLABLE_QUANTITY'
+          );
+        }
+
+        const unitRate = Number(job.unit_rate);
+        const amount = Number((qty * unitRate).toFixed(2));
+        const status = autoIssue ? 'ISSUED' : 'DRAFT';
+
+        const { rows: invRows } = await client.query(
+          `INSERT INTO invoices
+             (invoice_no, booking_id, farmer_id, status, issued_at, subtotal, tax_rate, tax_amount, total_amount, due_date, notes, created_by)
+           VALUES ($1, $2, $3, $4::varchar, CASE WHEN $4::varchar = 'ISSUED' THEN now() ELSE NULL END, $5, 0, 0, $5, $6::date, $7, $8)
+           RETURNING id`,
+          [makeCode('INV'), job.booking_id, job.farmer_id, status, amount.toFixed(2), dueDate, notes, actorUserId]
+        );
+
+        await client.query(
+          `INSERT INTO invoice_lines (invoice_id, job_id, line_type, description, quantity, unit, unit_rate, amount)
+           VALUES ($1, $2, 'RENTAL', $3, $4, $5, $6, $7)`,
+          [invRows[0].id, jobId, `${job.service_name} (${qty} ${unitLabel})`, qty.toFixed(3), unitLabel, unitRate.toFixed(2), amount.toFixed(2)]
+        );
+
+        await recordMasterDataAudit(client, {
+          entityType: 'INVOICE',
+          entityId: invRows[0].id,
+          action: 'INVOICE_CREATED',
+          actorUserId,
+          changes: { after: { bookingId: String(job.booking_id), totalAmount: amount.toFixed(2), status } },
+        });
+
+        return invRows[0].id;
+      }, db).then((id) => this.getInvoiceById(id));
+    },
+
+    async issueInvoice(id, actorUserId) {
+      return withTransaction(async (client) => {
+        const { rows } = await client.query('SELECT status FROM invoices WHERE id = $1 FOR UPDATE', [id]);
+        if (rows.length === 0) throw new NotFoundError('Invoice not found', 'INVOICE_NOT_FOUND');
+        if (rows[0].status === 'ISSUED') return id;
+        if (rows[0].status !== 'DRAFT') throw new ConflictError('Only DRAFT invoices can be issued.', 'INVALID_STATUS');
+        await client.query(`UPDATE invoices SET status = 'ISSUED', issued_at = now() WHERE id = $1`, [id]);
+        await recordMasterDataAudit(client, {
+          entityType: 'INVOICE',
+          entityId: id,
+          action: 'INVOICE_ISSUED',
+          actorUserId,
+        });
+        return id;
+      }, db).then((invId) => this.getInvoiceById(invId));
+    },
+
+    async listPayments() {
+      const { rows } = await db.query(`
+        SELECT p.*, f.full_name AS farmer_name, i.invoice_no, b.booking_no
+          FROM payments p
+          JOIN farmers f ON f.id = p.farmer_id
+          LEFT JOIN invoices i ON i.id = p.invoice_id
+          LEFT JOIN bookings b ON b.id = p.booking_id
+         ORDER BY p.paid_at DESC, p.id DESC
+         LIMIT 100
+      `);
+      return rows.map((p) => ({
+        id: String(p.id),
+        receiptNo: p.receipt_no,
+        farmerId: String(p.farmer_id),
+        farmerName: p.farmer_name,
+        invoiceId: p.invoice_id ? String(p.invoice_id) : null,
+        invoiceNo: p.invoice_no || null,
+        bookingId: p.booking_id ? String(p.booking_id) : null,
+        bookingNo: p.booking_no || null,
+        paymentKind: p.payment_kind,
+        method: p.method,
+        amount: p.amount,
+        referenceNo: p.reference_no,
+        paidAt: p.paid_at,
+        notes: p.notes,
+      }));
+    },
+
+    async recordPayment(data, actorUserId) {
+      return withTransaction(async (client) => {
+        if (data.idempotencyKey) {
+          const { rows: existing } = await client.query(
+            'SELECT * FROM payments WHERE idempotency_key = $1',
+            [data.idempotencyKey]
+          );
+          if (existing.length > 0) {
+            return {
+              id: String(existing[0].id),
+              receiptNo: existing[0].receipt_no,
+              amount: existing[0].amount,
+              method: existing[0].method,
+              paymentKind: existing[0].payment_kind,
+              idempotentReplay: true,
+            };
+          }
+        }
+
+        const amountNum = Number(data.amount);
+        let farmerId;
+        let bookingId = data.bookingId ?? null;
+        let invoiceId = data.invoiceId ?? null;
+
+        if (data.paymentKind === 'INVOICE_PAYMENT') {
+          if (!invoiceId) {
+            throw new BadRequestError('invoiceId is required for invoice payments.', undefined, 'INVOICE_REQUIRED');
+          }
+          // Lock invoice row to serialize concurrent partial payments!
+          const { rows: invRows } = await client.query(
+            'SELECT id, farmer_id, booking_id, status, total_amount FROM invoices WHERE id = $1 FOR UPDATE',
+            [invoiceId]
+          );
+          if (invRows.length === 0) throw new NotFoundError('Invoice not found', 'INVOICE_NOT_FOUND');
+          const inv = invRows[0];
+          if (inv.status !== 'ISSUED') {
+            throw new ConflictError('Payments can only be recorded against ISSUED invoices.', 'INVOICE_NOT_ISSUED');
+          }
+
+          const { rows: paidRows } = await client.query(
+            `SELECT COALESCE(SUM(amount), 0)::NUMERIC(12,2) AS paid FROM payments WHERE invoice_id = $1 AND payment_kind = 'INVOICE_PAYMENT'`,
+            [invoiceId]
+          );
+          const remaining = Number((Number(inv.total_amount) - Number(paidRows[0].paid)).toFixed(2));
+          if (amountNum > remaining + 0.001) {
+            throw new BadRequestError(
+              `Payment amount ₹${amountNum.toFixed(2)} exceeds remaining balance ₹${remaining.toFixed(2)}.`,
+              undefined,
+              'OVERPAYMENT_NOT_ALLOWED'
+            );
+          }
+          farmerId = inv.farmer_id;
+          bookingId = inv.booking_id;
+        } else {
+          if (!bookingId) {
+            throw new BadRequestError('bookingId is required for deposit transactions.', undefined, 'BOOKING_REQUIRED');
+          }
+          const { rows: bRows } = await client.query('SELECT farmer_id FROM bookings WHERE id = $1 FOR UPDATE', [bookingId]);
+          if (bRows.length === 0) throw new NotFoundError('Booking not found', 'BOOKING_NOT_FOUND');
+          farmerId = bRows[0].farmer_id;
+          invoiceId = null;
+        }
+
+        const { rows: inserted } = await client.query(
+          `INSERT INTO payments
+             (receipt_no, farmer_id, booking_id, invoice_id, payment_kind, method, amount, reference_no, idempotency_key, notes, received_by)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+           RETURNING *`,
+          [
+            makeCode('RCP'),
+            farmerId,
+            bookingId,
+            invoiceId,
+            data.paymentKind,
+            data.method,
+            amountNum.toFixed(2),
+            data.referenceNo ?? null,
+            data.idempotencyKey ?? null,
+            data.notes ?? null,
+            actorUserId,
+          ]
+        );
+
+        await recordMasterDataAudit(client, {
+          entityType: 'PAYMENT',
+          entityId: inserted[0].id,
+          action: 'PAYMENT_RECORDED',
+          actorUserId,
+          changes: { after: { paymentKind: data.paymentKind, method: data.method, amount: amountNum.toFixed(2), invoiceId, bookingId } },
+        });
+
+        return {
+          id: String(inserted[0].id),
+          receiptNo: inserted[0].receipt_no,
+          amount: inserted[0].amount,
+          method: inserted[0].method,
+          paymentKind: inserted[0].payment_kind,
+          referenceNo: inserted[0].reference_no,
+          paidAt: inserted[0].paid_at,
+          idempotentReplay: false,
+        };
+      }, db);
+    },
+  };
+}

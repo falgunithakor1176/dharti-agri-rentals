@@ -16,6 +16,9 @@ import MyFarmPage from '@/features/masterData/MyFarmPage';
 import EquipmentPage from '@/features/fleet/EquipmentPage';
 import ServicesRatesPage from '@/features/fleet/ServicesRatesPage';
 import OperatorsPage from '@/features/fleet/OperatorsPage';
+import BookingsPage from '@/features/operations/BookingsPage';
+import JobsPage from '@/features/operations/JobsPage';
+import BillingPage from '@/features/operations/BillingPage';
 import NotFoundPage from '@/pages/NotFoundPage';
 
 export default function App() {
@@ -105,6 +108,32 @@ export default function App() {
             element={
               <ProtectedRoute allowedRoles={['OWNER', 'MANAGER', 'STAFF']}>
                 <OperatorsPage />
+              </ProtectedRoute>
+            }
+          />
+
+          {/* Modules 03, 04 & 05 — Bookings, Field Jobs & Billing */}
+          <Route
+            path="/bookings"
+            element={
+              <ProtectedRoute allowedRoles={['OWNER', 'MANAGER', 'STAFF', 'FARMER', 'OPERATOR']}>
+                <BookingsPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/jobs"
+            element={
+              <ProtectedRoute allowedRoles={['OWNER', 'MANAGER', 'STAFF', 'OPERATOR']}>
+                <JobsPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/billing"
+            element={
+              <ProtectedRoute allowedRoles={['OWNER', 'MANAGER', 'STAFF']}>
+                <BillingPage />
               </ProtectedRoute>
             }
           />

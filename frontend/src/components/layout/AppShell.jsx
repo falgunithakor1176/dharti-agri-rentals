@@ -1,8 +1,10 @@
 import { useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
+  CalendarClock,
   ChevronLeft,
   ChevronRight,
+  ClipboardCheck,
   Globe,
   HardHat,
   IndianRupee,
@@ -10,6 +12,7 @@ import {
   LogOut,
   MapPin,
   Menu,
+  Receipt,
   Sprout,
   Tractor,
   Users,
@@ -82,6 +85,34 @@ function buildNavGroups({ hasPermission, hasRole, isHi }) {
     });
   }
 
+  const operations = [];
+  if (isDeskRole || isFarmerOnly || hasRole('OPERATOR')) {
+    operations.push({
+      to: '/bookings',
+      label: isFarmerOnly ? (isHi ? 'मेरी बुकिंग' : 'My Bookings') : isHi ? 'बुकिंग एवं शेड्यूल' : 'Bookings',
+      icon: CalendarClock,
+      end: false,
+    });
+  }
+  if (isDeskRole || hasRole('OPERATOR')) {
+    operations.push({
+      to: '/jobs',
+      label: isHi ? 'खेत कार्य' : 'Field Jobs',
+      icon: ClipboardCheck,
+      end: false,
+    });
+  }
+
+  const finance = [];
+  if (isDeskRole) {
+    finance.push({
+      to: '/billing',
+      label: isHi ? 'बिलिंग एवं भुगतान' : 'Billing & Payments',
+      icon: Receipt,
+      end: false,
+    });
+  }
+
   const system = [];
   if (hasPermission('users:read')) {
     system.push({
@@ -97,6 +128,12 @@ function buildNavGroups({ hasPermission, hasRole, isHi }) {
     ...(masterData.length > 0
       ? [{ key: 'master', heading: isHi ? 'मास्टर डेटा' : 'MASTER DATA', items: masterData }]
       : []),
+    ...(operations.length > 0
+      ? [{ key: 'ops', heading: isHi ? 'संचालन' : 'OPERATIONS', items: operations }]
+      : []),
+    ...(finance.length > 0
+      ? [{ key: 'finance', heading: isHi ? 'वित्त' : 'FINANCE', items: finance }]
+      : []),
     ...(system.length > 0
       ? [{ key: 'system', heading: isHi ? 'सिस्टम' : 'SYSTEM', items: system }]
       : []),
@@ -109,6 +146,9 @@ function getBreadcrumbLabel(pathname, isHi) {
   if (pathname.startsWith('/equipment')) return isHi ? 'उपकरण' : 'Equipment';
   if (pathname.startsWith('/services')) return isHi ? 'सेवाएं एवं दरें' : 'Services & Rates';
   if (pathname.startsWith('/operators')) return isHi ? 'ऑपरेटर' : 'Operators';
+  if (pathname.startsWith('/bookings')) return isHi ? 'बुकिंग' : 'Bookings';
+  if (pathname.startsWith('/jobs')) return isHi ? 'खेत कार्य' : 'Field Jobs';
+  if (pathname.startsWith('/billing')) return isHi ? 'बिलिंग एवं भुगतान' : 'Billing & Payments';
   if (pathname === '/farmers/new') return isHi ? 'नया किसान' : 'New Farmer';
   if (pathname.startsWith('/farmers/')) return isHi ? 'किसान विवरण' : 'Farmer Details';
   if (pathname.startsWith('/farmers')) return isHi ? 'किसान' : 'Farmers';

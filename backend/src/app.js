@@ -31,6 +31,12 @@ import { createServicesService } from './modules/services/services.service.js';
 import { createServicesRouter } from './modules/services/services.routes.js';
 import { createOperatorsService } from './modules/operators/operators.service.js';
 import { createOperatorsRouter } from './modules/operators/operators.routes.js';
+import { createBookingsService } from './modules/bookings/bookings.service.js';
+import { createBookingsRouter } from './modules/bookings/bookings.routes.js';
+import { createJobsService } from './modules/jobs/jobs.service.js';
+import { createJobsRouter } from './modules/jobs/jobs.routes.js';
+import { createBillingService } from './modules/billing/billing.service.js';
+import { createBillingRouter } from './modules/billing/billing.routes.js';
 
 export function createApp({ db = getPool(), env = getEnv(), logger = defaultLogger, rateLimitOptions } = {}) {
   const app = express();
@@ -103,6 +109,15 @@ export function createApp({ db = getPool(), env = getEnv(), logger = defaultLogg
 
   const operatorsService = createOperatorsService({ db });
   app.use('/api/operators', createOperatorsRouter({ operatorsService, authenticate }));
+
+  const bookingsService = createBookingsService({ db });
+  app.use('/api/bookings', createBookingsRouter({ bookingsService, authenticate }));
+
+  const jobsService = createJobsService({ db });
+  app.use('/api/jobs', createJobsRouter({ jobsService, authenticate }));
+
+  const billingService = createBillingService({ db });
+  app.use('/api/billing', createBillingRouter({ billingService, authenticate }));
 
   app.use(notFoundHandler);
   app.use(errorHandler);

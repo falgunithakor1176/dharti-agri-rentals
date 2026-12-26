@@ -85,9 +85,7 @@ flowchart TD
 | 02A | **Villages, Farmers & Fields** | [02a-villages-farmers-fields-hld.md](modules/02a-villages-farmers-fields-hld.md) | [02a-villages-farmers-fields-lld.md](modules/02a-villages-farmers-fields-lld.md) | Accepted (36/36 backend tests, frontend build & smoke test; interactive browser E2E pending) |
 | 02B | Fleet, Equipment, Services & Rates | Implemented | Implemented | Backend (39/39 tests) & Frontend (`/equipment`, `/services`) verified by build |
 | 02C | Operators, Skills & Availability | Implemented | Implemented | Backend (39/39 tests) & Frontend (`/operators`) verified by build |
-| 05 | Bookings, Groups & Fair Queue | Planned | Planned | Not started |
-| 06 | Scheduling & Travel Buffers | Planned | Planned | Not started |
-| 07 | Field Jobs, Meters, Fuel & Follow-Ups | Planned | Planned | Not started |
+| 03–05 | **Bookings, Scheduling, Jobs & Billing** | Implemented | Implemented | Migration `006`, APIs & UI (`/bookings`, `/jobs`, `/billing`); 41/41 tests passing (concurrency + full workflow) |
 | 08 | Small Tools & Deposits | Planned | Planned | Not started |
 | 09 | Maintenance, Breakdowns & Spare Parts | Planned | Planned | Not started |
 | 10 | Billing, Payments, Refunds & Dues | Planned | Planned | Not started |
