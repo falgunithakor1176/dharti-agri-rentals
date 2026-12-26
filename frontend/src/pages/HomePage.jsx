@@ -25,12 +25,18 @@ import { useAuth } from '@/features/auth/authContext';
 import { useLanguage } from '@/i18n/LanguageContext';
 import { listUsersRequest } from '@/features/auth/authApi';
 import {
+  listFarmersRequest,
+  listVillagesRequest,
   getMyFarmerFieldsRequest,
   getMyFarmerProfileRequest,
   getVillageMapSummaryRequest,
-  listFarmersRequest,
-  listVillagesRequest,
 } from '@/features/masterData/masterDataApi';
+import { listBookingsRequest, listInvoicesRequest } from '@/features/operations/opsApi';
+import {
+  CalendarClock,
+  Receipt,
+  Wallet,
+} from 'lucide-react';
 import PageHeader from '@/components/ui/PageHeader';
 import SummaryCard from '@/components/ui/SummaryCard';
 
@@ -77,6 +83,20 @@ export default function HomePage() {
     staleTime: 60_000,
   });
 
+  const bookingsStatsQuery = useQuery({
+    queryKey: ['dashboard', 'bookings-counts'],
+    queryFn: ({ signal }) => listBookingsRequest({ page: 1, limit: 1 }, { signal }),
+    enabled: isDeskRole,
+    staleTime: 30_000,
+  });
+
+  const billingStatsQuery = useQuery({
+    queryKey: ['dashboard', 'billing-summary'],
+    queryFn: ({ signal }) => listInvoicesRequest({ signal }),
+    enabled: isDeskRole,
+    staleTime: 30_000,
+  });
+
   const myProfileQuery = useQuery({
     queryKey: ['dashboard', 'farmer-me'],
     queryFn: ({ signal }) => getMyFarmerProfileRequest({ signal }),
@@ -108,8 +128,12 @@ export default function HomePage() {
 
   const hasError =
     (canReadUsers && usersQuery.isError) ||
-    (isDeskRole && farmersQuery.isError) ||
+    (isDeskRole && (farmersQuery.isError || bookingsStatsQuery.isError || billingStatsQuery.isError)) ||
+    (isOwnerOrManager && mapSummaryQuery.isError) ||
     (hasPermission('villages:read') && !isFarmerOnly && villagesQuery.isError);
+
+  const bookingCounts = bookingsStatsQuery.data?.counts;
+  const billingSummary = billingStatsQuery.data?.summary;
 
   return (
     <div className="space-y-6">
@@ -217,6 +241,33 @@ export default function HomePage() {
             }
             icon={Link2}
             loading={farmersQuery.isLoading}
+          />
+          <SummaryCard
+            label={isHi ? 'कतार में बुकिंग' : 'Bookings in Queue'}
+            value={bookingCounts?.pending?.toLocaleString('en-IN')}
+            sub={
+              bookingCounts
+                ? `${bookingCounts.scheduled} scheduled · ${bookingCounts.completed} completed`
+                : ''
+            }
+            icon={CalendarClock}
+            tone={bookingCounts?.pending > 0 ? 'amber' : 'brand'}
+            loading={bookingsStatsQuery.isLoading}
+          />
+          <SummaryCard
+            label={isHi ? 'कुल वसूली' : 'Collected Revenue'}
+            value={billingSummary ? `₹${Number(billingSummary.totalCollected).toLocaleString('en-IN')}` : undefined}
+            sub={billingSummary ? `Billed: ₹${Number(billingSummary.totalBilled).toLocaleString('en-IN')}` : ''}
+            icon={Receipt}
+            loading={billingStatsQuery.isLoading}
+          />
+          <SummaryCard
+            label={isHi ? 'बकाया राशि' : 'Outstanding Dues'}
+            value={billingSummary ? `₹${Number(billingSummary.totalDue).toLocaleString('en-IN')}` : undefined}
+            sub={billingSummary ? `Deposits held: ₹${Number(billingSummary.depositsHeld).toLocaleString('en-IN')}` : ''}
+            icon={Wallet}
+            tone={Number(billingSummary?.totalDue) > 0 ? 'amber' : 'slate'}
+            loading={billingStatsQuery.isLoading}
           />
         </div>
       )}
@@ -373,9 +424,16 @@ export default function HomePage() {
               <span>{isHi ? 'ऑपरेटर कार्य क्षेत्र' : 'Operator Workspace'}</span>
             </div>
             <p className="mt-2 text-xs leading-relaxed text-brand-900/70">
-              Your assigned field jobs, schedules, and diesel logs will appear here once the
-              Scheduling and Field Jobs modules are activated.
+              View your assigned bookings, start field jobs, and record engine meter readings.
             </p>
+            <div className="mt-3 flex gap-2">
+              <Link to="/bookings" className="text-xs font-semibold text-brand-700 hover:underline">
+                My Assignments
+              </Link>
+              <Link to="/jobs" className="text-xs font-semibold text-brand-700 hover:underline">
+                Field Jobs
+              </Link>
+            </div>
           </div>
         </div>
       )}

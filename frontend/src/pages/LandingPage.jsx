@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
 import {
   ArrowRight,
   CalendarCheck,
@@ -16,6 +17,12 @@ import {
 } from 'lucide-react';
 import { useLanguage } from '@/i18n/LanguageContext';
 import { useAuth } from '@/features/auth/authContext';
+import { apiRequest } from '@/lib/apiClient';
+
+const UNIT_LABEL = {
+  en: { HOUR: 'hour', ACRE: 'acre', DAY: 'day' },
+  hi: { HOUR: 'घंटा', ACRE: 'एकड़', DAY: 'दिन' },
+};
 
 export default function LandingPage() {
   const { lang, setLang, t } = useLanguage();
@@ -25,6 +32,16 @@ export default function LandingPage() {
   const [loggingOut, setLoggingOut] = useState(false);
 
   const workspacePath = user?.mustChangePassword ? '/change-password' : '/workspace';
+
+  const overviewQuery = useQuery({
+    queryKey: ['public', 'overview'],
+    queryFn: ({ signal }) => apiRequest('/api/public/overview', { signal }),
+    staleTime: 60_000,
+  });
+
+  const liveStats = overviewQuery.data?.stats;
+  const liveServices = overviewQuery.data?.services || [];
+  const unitLabels = UNIT_LABEL[lang] || UNIT_LABEL.en;
 
   function handleBookClick() {
     if (isBootstrapping) return;
@@ -244,32 +261,32 @@ export default function LandingPage() {
           </div>
         </section>
 
-        {/* Stats */}
+        {/* Stats (live from PostgreSQL) */}
         <section
           aria-label="Business highlights"
           className="grid grid-cols-1 gap-6 border-y border-border-subtle py-8 text-center sm:grid-cols-3"
         >
           <div>
             <p className="text-3xl font-semibold tracking-tight text-brand-600 sm:text-4xl">
-              {t.stats.farmersValue}
+              {overviewQuery.isLoading ? '…' : liveStats ? liveStats.farmers.toLocaleString('en-IN') : '—'}
             </p>
             <p className="mt-1 text-sm font-medium text-brand-900/75">{t.stats.farmersLabel}</p>
           </div>
           <div>
             <p className="text-3xl font-semibold tracking-tight text-brand-600 sm:text-4xl">
-              {t.stats.villagesValue}
+              {overviewQuery.isLoading ? '…' : liveStats ? liveStats.villages.toLocaleString('en-IN') : '—'}
             </p>
             <p className="mt-1 text-sm font-medium text-brand-900/75">{t.stats.villagesLabel}</p>
           </div>
           <div>
             <p className="text-3xl font-semibold tracking-tight text-brand-600 sm:text-4xl">
-              {t.stats.operatorsValue}
+              {overviewQuery.isLoading ? '…' : liveStats ? liveStats.operators.toLocaleString('en-IN') : '—'}
             </p>
             <p className="mt-1 text-sm font-medium text-brand-900/75">{t.stats.operatorsLabel}</p>
           </div>
         </section>
 
-        {/* Services */}
+        {/* Services (live versioned rates from PostgreSQL) */}
         <section id="services" className="scroll-mt-24 space-y-8">
           <div className="text-center">
             <h2 className="text-2xl font-semibold tracking-tight text-brand-900 sm:text-3xl">
@@ -280,31 +297,57 @@ export default function LandingPage() {
             </p>
           </div>
 
-          <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
-            {t.services.items.map((item) => (
-              <article
-                key={item.id}
-                className="group overflow-hidden rounded-2xl border border-border-subtle bg-surface-card transition duration-200 hover:-translate-y-0.5 hover:shadow-md"
-              >
-                <div className="aspect-[4/3] w-full overflow-hidden bg-surface-muted">
-                  <img
-                    src={item.image}
-                    alt={item.alt}
-                    loading="lazy"
-                    decoding="async"
-                    className="h-full w-full object-cover transition duration-300 group-hover:scale-[1.03]"
-                  />
-                </div>
-                <div className="p-5">
-                  <h3 className="text-lg font-semibold text-brand-900">{item.title}</h3>
-                  <p className="mt-1 text-base font-semibold text-brand-600">{item.price}</p>
-                  <p className="mt-2 text-sm leading-relaxed text-brand-900/70">
-                    {item.description}
-                  </p>
-                </div>
-              </article>
-            ))}
-          </div>
+          {overviewQuery.isLoading ? (
+            <div className="flex items-center justify-center gap-2 py-12 text-sm text-brand-900/60">
+              <Loader2 className="h-5 w-5 animate-spin text-brand-600" aria-hidden="true" />
+              Loading live service rates...
+            </div>
+          ) : overviewQuery.isError ? (
+            <div role="alert" className="rounded-2xl border border-amber-200 bg-amber-50 p-6 text-center text-sm text-amber-900">
+              Could not load live service catalog right now. Please refresh in a moment.
+            </div>
+          ) : (
+            <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
+              {liveServices.map((item) => (
+                <article
+                  key={item.id}
+                  className="group overflow-hidden rounded-2xl border border-border-subtle bg-surface-card transition duration-200 hover:-translate-y-0.5 hover:shadow-md"
+                >
+                  {item.imagePath && (
+                    <div className="aspect-[4/3] w-full overflow-hidden bg-surface-muted">
+                      <img
+                        src={item.imagePath}
+                        alt={item.name}
+                        loading="lazy"
+                        decoding="async"
+                        className="h-full w-full object-cover transition duration-300 group-hover:scale-[1.03]"
+                      />
+                    </div>
+                  )}
+                  <div className="p-5">
+                    <h3 className="text-lg font-semibold text-brand-900">{item.name}</h3>
+                    <p className="mt-1 text-base font-semibold text-brand-600">
+                      {item.rate != null
+                        ? `₹${Number(item.rate).toLocaleString('en-IN')}/${unitLabels[item.billingUnit] || item.billingUnit.toLowerCase()}`
+                        : lang === 'hi'
+                          ? 'दर निर्धारित होगी'
+                          : 'Rate configurable'}
+                    </p>
+                    {Number(item.depositAmount) > 0 && (
+                      <p className="mt-0.5 text-xs font-medium text-brand-900/65">
+                        {lang === 'hi'
+                          ? `₹${Number(item.depositAmount).toLocaleString('en-IN')} रिफंडेबल जमा`
+                          : `₹${Number(item.depositAmount).toLocaleString('en-IN')} refundable deposit`}
+                      </p>
+                    )}
+                    <p className="mt-2 text-sm leading-relaxed text-brand-900/70">
+                      {item.description}
+                    </p>
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
         </section>
 
         {/* How it works */}

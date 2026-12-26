@@ -52,6 +52,7 @@ export default function ServicesRatesPage() {
       setRateError('');
       setRateForm((f) => ({ ...f, rate: '', notes: '' }));
       queryClient.invalidateQueries({ queryKey: ['services'] });
+      queryClient.invalidateQueries({ queryKey: ['public', 'overview'] });
     },
     onError: (err) => setRateError(err.message || 'Could not add rate version.'),
   });

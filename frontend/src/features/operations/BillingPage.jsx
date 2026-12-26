@@ -48,6 +48,7 @@ export default function BillingPage() {
       setPayTarget(null);
       setPayError('');
       queryClient.invalidateQueries({ queryKey: ['billing'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
     },
     onError: (err) => setPayError(err.message || 'Could not record payment.'),
   });

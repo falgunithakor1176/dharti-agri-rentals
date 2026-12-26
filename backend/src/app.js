@@ -74,6 +74,52 @@ export function createApp({ db = getPool(), env = getEnv(), logger = defaultLogg
     }
   });
 
+  // Read-only non-PII public overview for the landing page (live DB stats & versioned service rates)
+  app.get('/api/public/overview', async (_req, res, next) => {
+    try {
+      const [{ rows: statsRows }, { rows: serviceRows }] = await Promise.all([
+        db.query(`
+          SELECT
+            (SELECT COUNT(*)::int FROM farmers WHERE is_active = true) AS farmers,
+            (SELECT COUNT(*)::int FROM villages WHERE is_active = true) AS villages,
+            (SELECT COUNT(*)::int FROM operators WHERE is_active = true) AS operators
+        `),
+        db.query(`
+          SELECT s.id, s.code, s.name, s.description, s.billing_unit, s.image_path,
+                 r.rate, r.deposit_amount
+            FROM rental_services s
+            LEFT JOIN LATERAL (
+              SELECT rate, deposit_amount
+                FROM rental_rates rr
+               WHERE rr.service_id = s.id
+                 AND rr.effective_from <= CURRENT_DATE
+                 AND (rr.effective_to IS NULL OR rr.effective_to > CURRENT_DATE)
+               ORDER BY rr.effective_from DESC
+               LIMIT 1
+            ) r ON true
+           WHERE s.is_active = true
+           ORDER BY s.id ASC
+        `),
+      ]);
+
+      res.status(200).json({
+        stats: statsRows[0],
+        services: serviceRows.map((s) => ({
+          id: String(s.id),
+          code: s.code,
+          name: s.name,
+          description: s.description,
+          billingUnit: s.billing_unit,
+          imagePath: s.image_path,
+          rate: s.rate,
+          depositAmount: s.deposit_amount,
+        })),
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
   const authenticate = createAuthenticate({ db, env });
   const authLimiter = createAuthRateLimiter({ env, ...rateLimitOptions });
   const refreshLimiter = createRefreshRateLimiter({ env, ...rateLimitOptions });

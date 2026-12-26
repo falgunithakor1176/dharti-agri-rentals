@@ -51,6 +51,7 @@ export default function JobsPage() {
       queryClient.invalidateQueries({ queryKey: ['jobs'] });
       queryClient.invalidateQueries({ queryKey: ['bookings'] });
       queryClient.invalidateQueries({ queryKey: ['equipment'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
     },
     onError: (err) => setErrorMsg(err.message || 'Could not complete job.'),
   });
@@ -60,6 +61,7 @@ export default function JobsPage() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['jobs'] });
       queryClient.invalidateQueries({ queryKey: ['billing'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
       navigate('/billing');
     },
     onError: (err) => setErrorMsg(err.message || 'Could not generate invoice.'),
