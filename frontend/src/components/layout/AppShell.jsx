@@ -94,10 +94,16 @@ function buildNavGroups({ hasPermission, hasRole, isHi }) {
       end: false,
     });
   }
-  if (isDeskRole || hasRole('OPERATOR')) {
+  if (isDeskRole || hasRole('OPERATOR') || isFarmerOnly) {
     operations.push({
       to: '/jobs',
-      label: isHi ? 'खेत कार्य' : 'Field Jobs',
+      label: isFarmerOnly
+        ? isHi
+          ? 'कार्य पुष्टि एवं बिल'
+          : 'Work Confirmation'
+        : isHi
+          ? 'खेत कार्य'
+          : 'Field Jobs',
       icon: ClipboardCheck,
       end: false,
     });

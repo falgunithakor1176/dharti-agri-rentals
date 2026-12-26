@@ -5,6 +5,7 @@ import {
   availabilityQuerySchema,
   bookingIdParamSchema,
   cancelBookingSchema,
+  cancelReviewSchema,
   createBookingSchema,
   listBookingsQuerySchema,
   priorityOverrideSchema,
@@ -93,13 +94,64 @@ export function createBookingsRouter({ bookingsService, authenticate }) {
     }
   );
 
+  // STAFF & FARMER submit cancellation requests (booking status stays unchanged until approved)
   router.post(
-    '/:id/cancel',
-    requirePermission('bookings:update'),
+    '/:id/cancel-request',
+    requireAnyRole('STAFF', 'FARMER'),
     validate({ params: bookingIdParamSchema, body: cancelBookingSchema }),
     async (req, res) => {
       res.status(200).json({
-        booking: await bookingsService.cancelBooking(req.validatedParams.id, req.validatedBody.reason, req.auth.userId),
+        booking: await bookingsService.requestCancellation(
+          req.validatedParams.id,
+          req.validatedBody.reason,
+          req.auth
+        ),
+      });
+    }
+  );
+
+  // OWNER & MANAGER approve/execute or reject cancellation requests
+  router.post(
+    '/:id/cancel-approve',
+    requireAnyRole('OWNER', 'MANAGER'),
+    validate({ params: bookingIdParamSchema, body: cancelBookingSchema }),
+    async (req, res) => {
+      res.status(200).json({
+        booking: await bookingsService.cancelBooking(
+          req.validatedParams.id,
+          req.validatedBody.reason,
+          req.auth.userId
+        ),
+      });
+    }
+  );
+
+  router.post(
+    '/:id/cancel-reject',
+    requireAnyRole('OWNER', 'MANAGER'),
+    validate({ params: bookingIdParamSchema, body: cancelReviewSchema }),
+    async (req, res) => {
+      res.status(200).json({
+        booking: await bookingsService.rejectCancellationRequest(
+          req.validatedParams.id,
+          req.validatedBody.note,
+          req.auth.userId
+        ),
+      });
+    }
+  );
+
+  router.post(
+    '/:id/cancel',
+    requireAnyRole('OWNER', 'MANAGER'),
+    validate({ params: bookingIdParamSchema, body: cancelBookingSchema }),
+    async (req, res) => {
+      res.status(200).json({
+        booking: await bookingsService.cancelBooking(
+          req.validatedParams.id,
+          req.validatedBody.reason,
+          req.auth.userId
+        ),
       });
     }
   );

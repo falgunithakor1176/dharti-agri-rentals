@@ -54,8 +54,12 @@ export function createBookingsService({ db }) {
           [slotIds]
         );
       const { rows: jobRows } = await client.query(
-          `SELECT id, slot_id, status, start_meter, end_meter, actual_hours, billable_hours, completed_area_acres, farmer_confirmed
-             FROM jobs WHERE slot_id = ANY($1::bigint[])`,
+          `SELECT j.id, j.slot_id, j.status, j.start_meter, j.end_meter, j.actual_hours, j.billable_hours,
+                  j.completed_area_acres, j.farmer_confirmed, j.confirmation_status, j.billing_status,
+                  inv.id AS invoice_id, inv.invoice_no
+             FROM jobs j
+             LEFT JOIN invoices inv ON inv.booking_id = j.booking_id AND inv.status <> 'CANCELLED'
+            WHERE j.slot_id = ANY($1::bigint[])`,
           [slotIds]
         );
       for (const r of eqRows) {
@@ -89,6 +93,9 @@ export function createBookingsService({ db }) {
           billableHours: r.billable_hours,
           completedAreaAcres: r.completed_area_acres,
           farmerConfirmed: Boolean(r.farmer_confirmed),
+          confirmationStatus: r.confirmation_status || 'PENDING',
+          billingStatus: r.billing_status || 'NOT_READY',
+          invoice: r.invoice_id ? { id: String(r.invoice_id), invoiceNo: r.invoice_no } : null,
         });
       }
     }
@@ -121,6 +128,13 @@ export function createBookingsService({ db }) {
         status: b.status,
         source: b.source,
         cancellationReason: b.cancellation_reason,
+        cancelRequestStatus: b.cancel_request_status || 'NONE',
+        cancelRequestReason: b.cancel_request_reason || null,
+        cancelRequestedAt: b.cancel_requested_at || null,
+        cancelRequestedByName: b.cancel_requested_by_name || null,
+        cancelReviewNote: b.cancel_review_note || null,
+        cancelReviewedAt: b.cancel_reviewed_at || null,
+        cancelReviewedByName: b.cancel_reviewed_by_name || null,
         notes: b.notes,
         activeSlot: slot
           ? {
@@ -146,13 +160,17 @@ export function createBookingsService({ db }) {
            v.name AS village_name,
            fl.field_name, fl.area_acres AS field_area_acres,
            s.code AS service_code, s.name AS service_name, s.billing_unit, s.needs_operator,
-           rr.rate AS rate_snapshot, rr.deposit_amount AS deposit_snapshot
+           rr.rate AS rate_snapshot, rr.deposit_amount AS deposit_snapshot,
+           cru.full_name AS cancel_requested_by_name,
+           cvu.full_name AS cancel_reviewed_by_name
       FROM bookings b
       JOIN farmers f ON f.id = b.farmer_id
       JOIN villages v ON v.id = f.village_id
       LEFT JOIN fields fl ON fl.id = b.field_id
       JOIN rental_services s ON s.id = b.service_id
       JOIN rental_rates rr ON rr.id = b.rate_id
+      LEFT JOIN users cru ON cru.id = b.cancel_requested_by
+      LEFT JOIN users cvu ON cvu.id = b.cancel_reviewed_by
   `;
 
   async function allocateOnClient(client, booking, { startAt, endAt, travelBufferMins, equipmentIds, operatorId, reason, allowPast = false, actorUserId, replacesSlotId = null }) {
@@ -644,6 +662,12 @@ export function createBookingsService({ db }) {
         if (booking.status !== 'SCHEDULED') {
           throw new ConflictError('Only SCHEDULED bookings can be rescheduled.', 'INVALID_STATUS');
         }
+        if (booking.cancel_request_status === 'PENDING') {
+          throw new ConflictError(
+            'Resolve the pending cancellation request before rescheduling this booking.',
+            'CANCELLATION_PENDING'
+          );
+        }
 
         const { rows: activeSlots } = await client.query(
           `SELECT id FROM schedule_slots WHERE booking_id = $1 AND status = 'ACTIVE' FOR UPDATE`,
@@ -707,6 +731,113 @@ export function createBookingsService({ db }) {
       }, db);
     },
 
+    async requestCancellation(bookingId, reason, auth) {
+      return withTransaction(async (client) => {
+        const { rows } = await client.query(
+          `SELECT b.*, f.user_id AS farmer_user_id, f.is_active AS farmer_is_active
+             FROM bookings b
+             JOIN farmers f ON f.id = b.farmer_id
+            WHERE b.id = $1
+            FOR UPDATE OF b`,
+          [bookingId]
+        );
+        if (rows.length === 0) throw new NotFoundError('Booking not found', 'BOOKING_NOT_FOUND');
+        const b = rows[0];
+
+        const isStaffOrHigher = (auth.roles || []).some((r) => ['OWNER', 'MANAGER', 'STAFF'].includes(r));
+        if (!isStaffOrHigher) {
+          if (!b.farmer_is_active || String(b.farmer_user_id) !== String(auth.userId)) {
+            throw new ForbiddenError(
+              'You can only request cancellation for your own bookings.',
+              'BOOKING_ACCESS_DENIED'
+            );
+          }
+        }
+
+        if (['COMPLETED', 'CANCELLED', 'IN_PROGRESS'].includes(b.status)) {
+          throw new ConflictError(
+            `Cannot request cancellation when booking is ${b.status}.`,
+            'INVALID_STATUS'
+          );
+        }
+        if (b.cancel_request_status === 'PENDING') {
+          throw new ConflictError(
+            'A cancellation request is already pending review for this booking.',
+            'CANCELLATION_ALREADY_PENDING'
+          );
+        }
+
+        // Preserves booking.status until OWNER/MANAGER approves!
+        await client.query(
+          `UPDATE bookings
+              SET cancel_request_status = 'PENDING',
+                  cancel_requested_by = $2,
+                  cancel_requested_at = now(),
+                  cancel_request_reason = $3,
+                  cancel_reviewed_by = NULL,
+                  cancel_reviewed_at = NULL,
+                  cancel_review_note = NULL,
+                  updated_by = $2
+            WHERE id = $1`,
+          [bookingId, auth.userId, reason]
+        );
+        await client.query(
+          `INSERT INTO booking_status_history (booking_id, from_status, to_status, event_type, reason, changed_by)
+           VALUES ($1, $2, $2, 'CANCELLATION_REQUESTED', $3, $4)`,
+          [bookingId, b.status, reason, auth.userId]
+        );
+        await recordMasterDataAudit(client, {
+          entityType: 'BOOKING',
+          entityId: bookingId,
+          action: 'CANCELLATION_REQUESTED',
+          actorUserId: auth.userId,
+          reason,
+        });
+
+        const { rows: full } = await client.query(`${BASE_SELECT} WHERE b.id = $1`, [bookingId]);
+        const [dto] = await attachBookingDetails(client, full);
+        return dto;
+      }, db);
+    },
+
+    async rejectCancellationRequest(bookingId, note, actorUserId) {
+      return withTransaction(async (client) => {
+        const { rows } = await client.query('SELECT * FROM bookings WHERE id = $1 FOR UPDATE', [bookingId]);
+        if (rows.length === 0) throw new NotFoundError('Booking not found', 'BOOKING_NOT_FOUND');
+        const b = rows[0];
+        if (b.cancel_request_status !== 'PENDING') {
+          throw new ConflictError('No pending cancellation request exists for this booking.', 'NO_PENDING_CANCELLATION');
+        }
+
+        await client.query(
+          `UPDATE bookings
+              SET cancel_request_status = 'REJECTED',
+                  cancel_reviewed_by = $2,
+                  cancel_reviewed_at = now(),
+                  cancel_review_note = $3,
+                  updated_by = $2
+            WHERE id = $1`,
+          [bookingId, actorUserId, note]
+        );
+        await client.query(
+          `INSERT INTO booking_status_history (booking_id, from_status, to_status, event_type, reason, changed_by)
+           VALUES ($1, $2, $2, 'CANCELLATION_REJECTED', $3, $4)`,
+          [bookingId, b.status, note, actorUserId]
+        );
+        await recordMasterDataAudit(client, {
+          entityType: 'BOOKING',
+          entityId: bookingId,
+          action: 'CANCELLATION_REJECTED',
+          actorUserId,
+          reason: note,
+        });
+
+        const { rows: full } = await client.query(`${BASE_SELECT} WHERE b.id = $1`, [bookingId]);
+        const [dto] = await attachBookingDetails(client, full);
+        return dto;
+      }, db);
+    },
+
     async cancelBooking(bookingId, reason, actorUserId) {
       return withTransaction(async (client) => {
         const { rows } = await client.query('SELECT * FROM bookings WHERE id = $1 FOR UPDATE', [bookingId]);
@@ -724,15 +855,31 @@ export function createBookingsService({ db }) {
           await client.query(`UPDATE equipment_assignments SET status = 'RELEASED' WHERE slot_id = $1`, [s.id]);
           await client.query(`UPDATE operator_assignments SET status = 'RELEASED' WHERE slot_id = $1`, [s.id]);
         }
+        const wasRequested = b.cancel_request_status === 'PENDING';
         await client.query(
-          `UPDATE bookings SET status = 'CANCELLED', cancellation_reason = $2, updated_by = $3 WHERE id = $1`,
-          [bookingId, reason, actorUserId]
+          `UPDATE bookings
+              SET status = 'CANCELLED',
+                  cancellation_reason = $2,
+                  cancel_request_status = CASE WHEN $4 THEN 'APPROVED' ELSE cancel_request_status END,
+                  cancel_reviewed_by = CASE WHEN $4 THEN $3 ELSE cancel_reviewed_by END,
+                  cancel_reviewed_at = CASE WHEN $4 THEN now() ELSE cancel_reviewed_at END,
+                  cancel_review_note = CASE WHEN $4 THEN $2 ELSE cancel_review_note END,
+                  updated_by = $3
+            WHERE id = $1`,
+          [bookingId, reason, actorUserId, wasRequested]
         );
         await client.query(
           `INSERT INTO booking_status_history (booking_id, from_status, to_status, event_type, reason, changed_by)
-           VALUES ($1, $2, 'CANCELLED', 'BOOKING_CANCELLED', $3, $4)`,
-          [bookingId, b.status, reason, actorUserId]
+           VALUES ($1, $2, 'CANCELLED', $3, $4, $5)`,
+          [bookingId, b.status, wasRequested ? 'CANCELLATION_APPROVED' : 'BOOKING_CANCELLED', reason, actorUserId]
         );
+        await recordMasterDataAudit(client, {
+          entityType: 'BOOKING',
+          entityId: bookingId,
+          action: wasRequested ? 'CANCELLATION_APPROVED' : 'BOOKING_CANCELLED',
+          actorUserId,
+          reason,
+        });
         const { rows: full } = await client.query(`${BASE_SELECT} WHERE b.id = $1`, [bookingId]);
         const [dto] = await attachBookingDetails(client, full);
         return dto;

@@ -20,7 +20,7 @@ Core operational realities guiding this specification:
 
 ## 2. Original 14-Core-Module Roadmap vs. Technical Numbering
 
-> **Important:** Business module numbers (**1–14**) are distinct from technical implementation docs (`01`, `02A–02C`, ...) and PostgreSQL migration filenames (`001–007`). Existing migrations are **never** renamed or renumbered.
+> **Important:** Business module numbers (**1–14**) are distinct from technical implementation docs (`01`, `02A–02C`, ...) and PostgreSQL migration filenames (`001–008`). Existing migrations are **never** renamed or renumbered.
 
 | Core # | Business Module | Current Tech / Migration Mapping | Implementation Status |
 |---:|---|---|---|
@@ -28,13 +28,13 @@ Core operational realities guiding this specification:
 | **2** | **Farmer Management** *(incl. Villages & Fields)* | `villages/`, `farmers/`, `fields/` · Migration `004` | Implemented & stabilized (EN/HI, GPS map w/ clustering & outlier framing) |
 | **3** | **Equipment Management** | `equipment/`, `services/` · Migration `005` | Implemented & stabilized (transition matrix, active-assignment guard, full audit diff) |
 | **4** | **Operator Management** | `operators/` · Migration `005` | Implemented (skills, wage versions, leave GiST, 1:1 login linking, `OWNER`-only unlink) |
-| **5** | **Booking Management** | `bookings/` · Migration `006` | Implemented (FIFO queue, priority overrides, searchable farmer picker w/ `Linked`/`Offline` badges) |
-| **6** | **Scheduling & Allocation** | `bookings/` · Migrations `006`, `007` | Implemented (GiST conflict-free allocation, IST timing rules, `allowPast` historical override) |
-| **7** | **Job Management** | `jobs/` · Migrations `006`, `007` | Implemented (operator-first P0 IDOR fix, explicit `OWNER`/`MANAGER` assisted start/complete, `farmerConfirmed` default `false`). *Auto-invoice trigger & farmer portal confirm pending.* |
-| **8** | **Diesel & Fuel Management** | Design ready (next migration `008` once approved) | Design proposed — not yet implemented *(note: `jobs.diesel_liters` exists as completion estimate only)* |
+| **5** | **Booking Management** | `bookings/` · Migrations `006`, `008` | Implemented (FIFO queue, priority overrides, searchable farmer picker, cancel-request/approve/reject) |
+| **6** | **Scheduling & Allocation** | `bookings/` · Migrations `006`, `007`, `008` | Implemented (GiST conflict-free allocation, IST timing rules, `allowPast` override, `CANCELLATION_PENDING` guard) |
+| **7** | **Job Management** | `jobs/` · Migrations `006`, `007`, `008` | Implemented (operator-first P0 IDOR fix, explicit assisted execution, independent `FARMER` confirm/dispute, `LEGACY_UNVERIFIED` backfill, `review-adjust`) |
+| **8** | **Diesel & Fuel Management** | Read-only design ready (next migration `009` once approved) | Read-only design phase — not yet implemented *(note: `jobs.diesel_liters` exists as completion estimate only)* |
 | **9** | **Maintenance Management** *(incl. Breakdowns & Spares)* | Planned | Not started *(permissions already seeded in `seed.js`)* |
 | **10** | **Tool Rental Management** *(Checkout, Late/Damage, Deposits)* | Planned | Not started *(deposit payment kinds already exist in `payments` table)* |
-| **11** | **Invoice & Billing** | `billing/` · Migration `006` | Implemented (0% GST invoices, A4 printable/PDF view, farmer ownership). *Auto-invoice & `PENDING_REVIEW` designed — pending approval.* |
+| **11** | **Invoice & Billing** | `billing/` · Migrations `006`, `008` | Implemented (0% GST, A4 print/PDF, farmer ownership, auto-issue on confirm w/ `SAVEPOINT`, SQL `NUMERIC`, `invoice_no_seq`, `uq_invoices_booking_active`, rate immutability) |
 | **12** | **Payment Management** | `billing/` · Migration `006` | Implemented (Cash/UPI partial payments, idempotency, receipts, deposit separation, A4 printable/PDF view). *No payment gateway / refund approval workflow yet.* |
 | **13** | **Subsidy & Follow-up Management** | Planned | Not started *(40% harvester subsidy + post-harvest Straw Reaper follow-up)* |
 | **14** | **Reports & Analytics** | Partial (`HomePage.jsx` live KPIs & map) | Basic real-DB overview implemented; full profitability, utilization, village dues, EMIs, and exports planned |
@@ -76,9 +76,10 @@ flowchart TD
 ```
 
 ### Status: Existing vs. Proposed Steps
-- **Confirmed Implemented:** Steps 1, 3–8 (with P0 ownership + explicit assisted execution + IST rules), manual invoice generation (Step 11), Steps 12–14 (with A4 print/PDF & farmer ownership).
-- **Designed / Pending Approval:** Automatic invoice generation + `PENDING_REVIEW` workflow (Steps 9–11), Core Module 08 Diesel & Fuel ledger.
-- **Planned / Not Started:** Online payment gateway + webhook verification (Step 13), independent farmer portal confirmation/dispute button (Step 9), operator assignment accept/decline (optional), maintenance tickets, small tool checkouts, subsidy/follow-ups, full analytics.
+- **Confirmed Implemented (Migrations `001–008`):** Steps 1, 3–14 — including operator-first + explicit assisted execution, IST rules, **independent farmer confirmation/disputes** (`CONFIRMED_BY_FARMER`, `CONFIRMED_ASSISTED`, `LEGACY_UNVERIFIED`, `DISPUTED`), `review-adjust` (resets to `PENDING`, blocked post-invoice), **auto-invoice generation on confirmation** (`SAVEPOINT` recovery for classified business errors only, SQL `NUMERIC`, `invoice_no_seq`, `uq_invoices_booking_active`, historical rate/unit immutability triggers), **booking cancellation request/approve/reject**, A4 invoice/receipt print-to-PDF, and `OWNER`-only `rates:manage` / `wages:manage` / `refunds:approve`.
+- **Designed / Next (Read-Only):** Core Module 08 — Diesel & Fuel Management (migration `009` once approved).
+- **Planned / Not Started:** Online payment gateway + webhook verification, operator assignment accept/decline (deferred), maintenance tickets, small tool checkouts, subsidy/follow-ups, full profitability analytics, and post-invoice financial credit notes.
+- **Verification Status:** Automated backend Vitest suite (`56/56` passing on `dharti_agri_test`) and `vite build` pass. **Interactive browser verification remains pending** (Chrome remote debugging unavailable in this environment).
 
 ---
 
@@ -164,8 +165,10 @@ Only display **real DB data** and **implemented features**. Planned widgets rema
 | `bookings.status` | `PENDING → SCHEDULED → IN_PROGRESS → COMPLETED` / `CANCELLED` | `CANCELLED` allowed from `PENDING`/`SCHEDULED` only; releases slots/assignments atomically |
 | `schedule_slots.status` | `ACTIVE → COMPLETED \| RESCHEDULED \| CANCELLED` | `RESCHEDULED` links `replaces_slot_id`; `is_historical_entry` flags past backfills |
 | `jobs.status` | `IN_PROGRESS → COMPLETED` *(no delete)* | Normal: assigned `OPERATOR` only. Assisted: `OWNER`/`MANAGER` + `confirmOnBehalf + reason`. Early start `>60m` blocked unless override; late start always allowed |
-| `jobs.billing_status` *(proposed)* | `NOT_READY → INVOICED \| PENDING_REVIEW → INVOICED` | Auto-issues on completion when `farmer_confirmed = true`, no dispute, `qty > 0` |
-| `invoices.status` | `DRAFT → ISSUED` / `CANCELLED` *(cancel API planned)* | `0% GST`; immutable once issued; dues derived dynamically from `v_invoice_balance` |
+| `bookings.cancel_request_status` | `NONE`, `PENDING`, `APPROVED`, `REJECTED` | `STAFF` / owning `FARMER` request cancellation; `booking.status` stays intact until `OWNER`/`MANAGER` approves. `PENDING` blocks `startJob`, `assistedStartJob`, and `rescheduleBooking` (`409 CANCELLATION_PENDING`) |
+| `jobs.confirmation_status` | `PENDING`, `LEGACY_UNVERIFIED`, `CONFIRMED_BY_FARMER`, `CONFIRMED_ASSISTED`, `DISPUTED` | Strictly separate from operational `jobs.status`. Completion always leaves `PENDING`. `review-adjust` resets `DISPUTED` → `PENDING` (never silently confirms) |
+| `jobs.billing_status` | `NOT_READY`, `PENDING_REVIEW`, `INVOICED` | Auto-issues on confirmation via `createInvoiceFromJobOnClient()` + `SAVEPOINT auto_invoice_sp` for recoverable business errors only |
+| `invoices.status` | `DRAFT → ISSUED` / `CANCELLED` *(cancel API planned)* | `0% GST`; immutable once issued; `uq_invoices_booking_active` partial unique index; `invoice_no_seq` non-truncating; dues derived from `v_invoice_balance` |
 
 ---
 

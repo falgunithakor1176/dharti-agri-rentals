@@ -26,8 +26,10 @@ import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import { useDebouncedValue } from '@/features/masterData/useDebouncedValue';
 import { listFarmersRequest, listFieldsByFarmerRequest } from '@/features/masterData/masterDataApi';
 import { listServicesRequest } from '@/features/fleet/fleetApi';
+import { Link } from 'react-router-dom';
 import {
   assistedStartJobRequest,
+  approveCancelBookingRequest,
   cancelBookingRequest,
   createBookingRequest,
   getAvailabilityRequest,
@@ -35,6 +37,8 @@ import {
   getOperatorAssignmentsRequest,
   listBookingsRequest,
   overrideBookingPriorityRequest,
+  rejectCancelBookingRequest,
+  requestCancelBookingRequest,
   rescheduleBookingRequest,
   scheduleBookingRequest,
   startJobRequest,
@@ -105,6 +109,7 @@ export default function BookingsPage() {
   const [overrideTarget, setOverrideTarget] = useState(null);
   const [overrideRank, setOverrideRank] = useState('10');
   const [cancelTarget, setCancelTarget] = useState(null);
+  const [cancelMode, setCancelMode] = useState('direct'); // 'direct' | 'request' | 'approve' | 'reject'
   const [startTarget, setStartTarget] = useState(null);
   const [isAssistedStart, setIsAssistedStart] = useState(false);
   const [startMeter, setStartMeter] = useState('');
@@ -237,7 +242,12 @@ export default function BookingsPage() {
   });
 
   const cancelMutation = useMutation({
-    mutationFn: (reason) => cancelBookingRequest(cancelTarget.id, reason),
+    mutationFn: (reason) => {
+      if (cancelMode === 'request') return requestCancelBookingRequest(cancelTarget.id, reason);
+      if (cancelMode === 'approve') return approveCancelBookingRequest(cancelTarget.id, reason);
+      if (cancelMode === 'reject') return rejectCancelBookingRequest(cancelTarget.id, reason);
+      return cancelBookingRequest(cancelTarget.id, reason);
+    },
     onSuccess: () => {
       setCancelTarget(null);
       invalidateAll();
@@ -371,7 +381,37 @@ export default function BookingsPage() {
       header: 'Status',
       render: (b) => {
         const badge = STATUS_BADGE[b.status] || STATUS_BADGE.PENDING;
-        return <StatusBadge tone={badge.tone}>{badge.label}</StatusBadge>;
+        const job = b.activeSlot?.job;
+        return (
+          <div className="space-y-1">
+            <StatusBadge tone={badge.tone}>{badge.label}</StatusBadge>
+            {b.cancelRequestStatus === 'PENDING' && b.status !== 'CANCELLED' && (
+              <div>
+                <StatusBadge tone="amber">Cancel Requested</StatusBadge>
+                {b.cancelRequestReason && (
+                  <p className="max-w-[140px] truncate text-[10px] text-amber-800" title={b.cancelRequestReason}>
+                    {b.cancelRequestReason}
+                  </p>
+                )}
+              </div>
+            )}
+            {b.cancelRequestStatus === 'REJECTED' && b.status !== 'CANCELLED' && (
+              <StatusBadge tone="slate">Cancel Rejected</StatusBadge>
+            )}
+            {b.status === 'COMPLETED' && job && (
+              job.billingStatus === 'INVOICED' && job.invoice ? (
+                <Link
+                  to={`/billing/invoices/${job.invoice.id}`}
+                  className="inline-flex rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-800 ring-1 ring-emerald-200 hover:underline"
+                >
+                  {job.invoice.invoiceNo}
+                </Link>
+              ) : (
+                <StatusBadge tone="amber">Pending Review</StatusBadge>
+              )
+            )}
+          </div>
+        );
       },
     },
     {
@@ -452,16 +492,58 @@ export default function BookingsPage() {
               Reschedule
             </button>
           )}
-          {['PENDING', 'SCHEDULED'].includes(b.status) && hasPermission('bookings:update') && (
+          {['PENDING', 'SCHEDULED'].includes(b.status) && isSupervisor && b.cancelRequestStatus === 'PENDING' && (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  setCancelMode('approve');
+                  setCancelTarget(b);
+                }}
+                className="inline-flex h-8 items-center rounded-lg bg-red-600 px-2.5 text-xs font-semibold text-white hover:bg-red-700"
+              >
+                Approve Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setCancelMode('reject');
+                  setCancelTarget(b);
+                }}
+                className="inline-flex h-8 items-center rounded-lg border border-border-subtle bg-white px-2.5 text-xs font-semibold text-brand-900 hover:bg-surface-muted"
+              >
+                Reject
+              </button>
+            </>
+          )}
+          {['PENDING', 'SCHEDULED'].includes(b.status) && isSupervisor && b.cancelRequestStatus !== 'PENDING' && (
             <button
               type="button"
-              onClick={() => setCancelTarget(b)}
+              onClick={() => {
+                setCancelMode('direct');
+                setCancelTarget(b);
+              }}
               className="inline-flex h-8 items-center rounded-lg border border-border-subtle bg-white px-2 text-xs font-semibold text-red-700 hover:bg-red-50"
               title="Cancel booking"
             >
               <XCircle className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
           )}
+          {['PENDING', 'SCHEDULED'].includes(b.status) &&
+            !isSupervisor &&
+            (isFarmerOnly || hasRole('STAFF')) &&
+            b.cancelRequestStatus !== 'PENDING' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setCancelMode('request');
+                  setCancelTarget(b);
+                }}
+                className="inline-flex h-8 items-center rounded-lg border border-amber-300 bg-amber-50 px-2.5 text-xs font-semibold text-amber-900 hover:bg-amber-100"
+              >
+                Request Cancel
+              </button>
+            )}
         </div>
       ),
     },
@@ -1093,12 +1175,38 @@ export default function BookingsPage() {
 
       <ConfirmDialog
         open={Boolean(cancelTarget)}
-        title={`Cancel ${cancelTarget?.bookingNo}?`}
-        description="Any reserved equipment and operator slots will be immediately released."
-        confirmLabel="Cancel Booking"
-        tone="danger"
+        title={
+          cancelMode === 'request'
+            ? `Request Cancellation — ${cancelTarget?.bookingNo}`
+            : cancelMode === 'approve'
+              ? `Approve Cancellation — ${cancelTarget?.bookingNo}`
+              : cancelMode === 'reject'
+                ? `Reject Cancellation — ${cancelTarget?.bookingNo}`
+                : `Cancel ${cancelTarget?.bookingNo}?`
+        }
+        description={
+          cancelMode === 'request'
+            ? 'Booking status stays unchanged until Owner or Manager approves your request.'
+            : cancelMode === 'reject'
+              ? 'Booking stays active and ready for scheduling or execution.'
+              : 'Any reserved equipment and operator slots will be immediately released.'
+        }
+        confirmLabel={
+          cancelMode === 'request'
+            ? 'Submit Request'
+            : cancelMode === 'approve'
+              ? 'Approve & Cancel'
+              : cancelMode === 'reject'
+                ? 'Reject Request'
+                : 'Cancel Booking'
+        }
+        tone={cancelMode === 'reject' ? 'brand' : 'danger'}
         requireReason
-        reasonPlaceholder="e.g. Farmer postponed after rainfall"
+        reasonPlaceholder={
+          cancelMode === 'reject'
+            ? 'e.g. Equipment already dispatched to village'
+            : 'e.g. Farmer postponed after rainfall'
+        }
         isPending={cancelMutation.isPending}
         onConfirm={(reason) => cancelMutation.mutate(reason)}
         onClose={() => setCancelTarget(null)}

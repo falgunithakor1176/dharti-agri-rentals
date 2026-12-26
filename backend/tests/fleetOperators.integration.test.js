@@ -345,12 +345,25 @@ describe('Module 02B & 02C — Fleet, Services/Rates & Operators (dharti_agri_te
     expect(overlap.status).toBe(409);
     expect(overlap.body.error.code).toBe('RATE_PERIOD_OVERLAP');
 
-    // STAFF blocked from adding rates
+    // STAFF & MANAGER blocked from adding rates (Decision 3: OWNER-only)
     const staffDenied = await request(app)
       .post(`/api/services/${reaper.id}/rates`)
       .set('Authorization', `Bearer ${staff.token}`)
       .send({ rate: '1500.00', effectiveFrom: '2026-01-01' });
     expect(staffDenied.status).toBe(403);
+    const mgrRateDenied = await request(app)
+      .post(`/api/services/${reaper.id}/rates`)
+      .set('Authorization', `Bearer ${manager.token}`)
+      .send({ rate: '1500.00', effectiveFrom: '2026-01-01' });
+    expect(mgrRateDenied.status).toBe(403);
+
+    // MANAGER also blocked from managing operator wage rates (Decision 3: OWNER-only)
+    const opsNow = (await request(app).get('/api/operators').set('Authorization', `Bearer ${owner.token}`)).body.operators;
+    const mgrWageDenied = await request(app)
+      .post(`/api/operators/${opsNow[0].id}/wage-rates`)
+      .set('Authorization', `Bearer ${manager.token}`)
+      .send({ basis: 'DAY', rate: '500.00', effectiveFrom: '2026-01-01' });
+    expect(mgrWageDenied.status).toBe(403);
   });
 
   it('manages operator skills, wage versions, leave overlap protection, and self-service', async () => {

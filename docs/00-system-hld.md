@@ -87,13 +87,13 @@ See [BUSINESS_WORKFLOW_AND_RBAC.md](BUSINESS_WORKFLOW_AND_RBAC.md) for the appro
 | **2** | **Farmer Management** *(Villages & Fields)* | [02a-villages-farmers-fields-hld.md](modules/02a-villages-farmers-fields-hld.md) · [LLD](modules/02a-villages-farmers-fields-lld.md) · `004` | Stabilized (EN/HI, GPS map w/ clustering & outlier framing) |
 | **3** | **Equipment Management** *(Fleet & Rates)* | [02b-fleet-equipment-hld-lld.md](modules/02b-fleet-equipment-hld-lld.md) · `005` | Stabilized (transition matrix, active assignment guard, full audit diff) |
 | **4** | **Operator Management** *(Skills & Leave)* | [02c-operators-hld-lld.md](modules/02c-operators-hld-lld.md) · `005` | Implemented (1:1 login linking, `OWNER`-only unlink) |
-| **5** | **Booking Management** | `bookings/` · `006` | Implemented (FIFO queue, priority override, searchable farmer picker) |
-| **6** | **Scheduling & Allocation** | `bookings/` · `006`, `007` | Implemented (GiST conflict-free allocation, IST rules, `allowPast` override) |
-| **7** | **Job Management** | `jobs/` · `006`, `007` | Implemented (P0 IDOR fix, operator-first + explicit assisted workflow; farmer confirm/dispute next) |
-| **8** | **Diesel & Fuel Management** | Design proposed (next after billing plan) | Not started (`jobs.diesel_liters` completion estimate only) |
+| **5** | **Booking Management** | `bookings/` · `006`, `008` | Implemented (FIFO queue, priority override, searchable picker, cancel-request/approve/reject) |
+| **6** | **Scheduling & Allocation** | `bookings/` · `006`, `007`, `008` | Implemented (GiST conflict-free allocation, IST rules, `allowPast`, `CANCELLATION_PENDING` guard) |
+| **7** | **Job Management** | `jobs/` · `006`, `007`, `008` | Implemented (P0 IDOR fix, operator-first + assisted, independent `FARMER` confirm/dispute, `review-adjust`) |
+| **8** | **Diesel & Fuel Management** | Read-only design ready (`009` next) | Not started (`jobs.diesel_liters` completion estimate only) |
 | **9** | **Maintenance Management** *(Breakdowns & Spares)* | Planned | Not started |
 | **10** | **Tool Rental Management** *(Deposits & Fees)* | Planned | Not started |
-| **11** | **Invoice & Billing** | `billing/` · `006` | Implemented (0% GST, A4 print/PDF, farmer ownership; auto-invoice designed) |
+| **11** | **Invoice & Billing** | `billing/` · `006`, `008` | Implemented (0% GST, A4 print/PDF, farmer ownership, auto-issue w/ `SAVEPOINT`, `NUMERIC`, seq, rate immutability) |
 | **12** | **Payment Management** | `billing/` · `006` | Implemented (Cash/manual UPI, partial payments, idempotency, A4 receipts; refunds pending) |
 | **13** | **Subsidy & Follow-up Management** | Planned | Not started |
 | **14** | **Reports & Analytics** | Partial (`HomePage.jsx` live DB KPIs & map) | Basic real-DB overview implemented; full P&L/exports planned |

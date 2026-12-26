@@ -62,3 +62,7 @@ export const priorityOverrideSchema = z.object({
 export const cancelBookingSchema = z.object({
   reason: z.string().trim().min(3, 'Cancellation reason is required').max(300),
 });
+
+export const cancelReviewSchema = z.object({
+  note: z.string().trim().min(3, 'Review note/reason is required').max(300),
+});

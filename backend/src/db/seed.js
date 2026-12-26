@@ -127,7 +127,6 @@ export const ROLE_PERMISSION_CODES = {
     'equipment:read',
     'equipment:manage',
     'rates:read',
-    'rates:manage',
     'operators:read',
     'operators:manage',
     'bookings:read',
@@ -159,9 +158,7 @@ export const ROLE_PERMISSION_CODES = {
     'payments:read',
     'payments:record',
     'deposits:settle',
-    'refunds:approve',
     'wages:read',
-    'wages:manage',
     'analytics:read_ops',
     'reports:export',
   ],
@@ -175,7 +172,6 @@ export const ROLE_PERMISSION_CODES = {
     'operators:read',
     'bookings:read',
     'bookings:create',
-    'bookings:update',
     'schedule:read',
     'jobs:read',
     'fuel_logs:read',
@@ -280,6 +276,18 @@ export async function seedRbac(pool) {
         mappingsCount += 1;
       }
     }
+
+    // Repeatable policy revocation so re-running seedRbac keeps existing DBs aligned
+    await client.query(`
+      DELETE FROM role_permissions rp
+       USING roles r, permissions p
+       WHERE rp.role_id = r.id
+         AND rp.permission_id = p.id
+         AND (
+           (r.code = 'MANAGER' AND p.code IN ('rates:manage', 'wages:manage', 'refunds:approve'))
+           OR (r.code = 'STAFF' AND p.code IN ('bookings:update'))
+         )
+    `);
 
     return {
       roles: ROLES.length,

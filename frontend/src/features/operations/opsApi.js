@@ -49,11 +49,29 @@ export function cancelBookingRequest(id, reason) {
   return apiRequest(`/api/bookings/${id}/cancel`, { method: 'POST', body: { reason } });
 }
 
+export function requestCancelBookingRequest(id, reason) {
+  return apiRequest(`/api/bookings/${id}/cancel-request`, { method: 'POST', body: { reason } });
+}
+
+export function approveCancelBookingRequest(id, reason) {
+  return apiRequest(`/api/bookings/${id}/cancel-approve`, { method: 'POST', body: { reason } });
+}
+
+export function rejectCancelBookingRequest(id, note) {
+  return apiRequest(`/api/bookings/${id}/cancel-reject`, { method: 'POST', body: { note } });
+}
+
 // --- Field Jobs ---
 export function listJobsRequest({ status = 'all' } = {}, { signal } = {}) {
   const p = new URLSearchParams();
   if (status !== 'all') p.set('status', status);
   return apiRequest(`/api/jobs?${p.toString()}`, { signal });
+}
+
+export function getMyJobsRequest({ status = 'all' } = {}, { signal } = {}) {
+  const p = new URLSearchParams();
+  if (status !== 'all') p.set('status', status);
+  return apiRequest(`/api/jobs/my?${p.toString()}`, { signal });
 }
 
 export function startJobRequest(body) {
@@ -70,6 +88,22 @@ export function completeJobRequest(jobId, body) {
 
 export function assistedCompleteJobRequest(jobId, body) {
   return apiRequest(`/api/jobs/${jobId}/assisted-complete`, { method: 'POST', body });
+}
+
+export function farmerConfirmJobRequest(jobId, body = {}) {
+  return apiRequest(`/api/jobs/${jobId}/farmer-confirm`, { method: 'POST', body });
+}
+
+export function farmerDisputeJobRequest(jobId, reason) {
+  return apiRequest(`/api/jobs/${jobId}/farmer-dispute`, { method: 'POST', body: { reason } });
+}
+
+export function assistedConfirmJobRequest(jobId, body) {
+  return apiRequest(`/api/jobs/${jobId}/assisted-confirm`, { method: 'POST', body });
+}
+
+export function reviewAdjustJobRequest(jobId, body) {
+  return apiRequest(`/api/jobs/${jobId}/review-adjust`, { method: 'PATCH', body });
 }
 
 // --- Billing & Payments ---

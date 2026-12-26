@@ -186,10 +186,16 @@ describe('Modules 03, 04 & 05 — Bookings, Concurrency, Jobs, Invoices & Paymen
       .send({ startAt: slotStart, endAt: slotEnd, travelBufferMins: 30, equipmentIds: [tractor2.id, rotavator2.id], operatorId: operatorRow2.id });
     expect(ok2.status).toBe(200);
 
-    // Cancel winner releases assets; check availability endpoint reflects release
-    const cancelRes = await request(app)
+    // STAFF cannot cancel directly (Decision 4); OWNER cancels winner and releases assets
+    const staffCancelDenied = await request(app)
       .post(`/api/bookings/${winner.id}/cancel`)
       .set('Authorization', `Bearer ${staff.token}`)
+      .send({ reason: 'Unauthorized direct staff cancel' });
+    expect(staffCancelDenied.status).toBe(403);
+
+    const cancelRes = await request(app)
+      .post(`/api/bookings/${winner.id}/cancel`)
+      .set('Authorization', `Bearer ${owner.token}`)
       .send({ reason: 'Farmer postponed due to rain' });
     expect(cancelRes.status).toBe(200);
     expect(cancelRes.body.booking.status).toBe('CANCELLED');
@@ -302,7 +308,7 @@ describe('Modules 03, 04 & 05 — Bookings, Concurrency, Jobs, Invoices & Paymen
 
     // Clean up winner state if schedRace won so subsequent test can use TR-01
     if (schedRace.status === 200) {
-      await request(app).post(`/api/bookings/${bRace.id}/cancel`).set('Authorization', `Bearer ${staff.token}`).send({ reason: 'Race test cleanup' });
+      await request(app).post(`/api/bookings/${bRace.id}/cancel`).set('Authorization', `Bearer ${owner.token}`).send({ reason: 'Race test cleanup' });
     } else {
       await request(app).patch(`/api/equipment/${tractor1.id}`).set('Authorization', `Bearer ${owner.token}`).send({ status: 'IN_SERVICE', reason: 'Race test cleanup complete' });
     }
@@ -325,21 +331,46 @@ describe('Modules 03, 04 & 05 — Bookings, Concurrency, Jobs, Invoices & Paymen
     const jobId = started.body.job.id;
 
     // Complete job: end meter 424.50, downtime 0.50 -> billable 4.00 hours × ₹1,000 = ₹4,000!
+    // Completion keeps confirmation PENDING and billing PENDING_REVIEW (never auto-confirms!).
     const completed = await request(app)
       .post(`/api/jobs/${jobId}/complete`)
       .set('Authorization', `Bearer ${op1.token}`)
-      .send({ endMeter: '424.50', downtimeHours: '0.50', dieselLiters: '14.5', farmerConfirmed: true, confirmedByNote: 'Ramesh signed field slip' });
+      .send({ endMeter: '424.50', downtimeHours: '0.50', dieselLiters: '14.5' });
     expect(completed.status).toBe(200);
     expect(completed.body.job.actualHours).toBe('4.50');
     expect(completed.body.job.billableHours).toBe('4.00');
-    expect(completed.body.job.farmerConfirmed).toBe(true);
+    expect(completed.body.job.confirmationStatus).toBe('PENDING');
+    expect(completed.body.job.billingStatus).toBe('PENDING_REVIEW');
 
-    // Generate 0% GST itemized invoice using snapshot rate ₹1,000/hr
+    // Manual invoice before confirmation is blocked with 409 CONFIRMATION_REQUIRED
+    const unconfirmedInv = await request(app)
+      .post(`/api/billing/invoices/from-job/${jobId}`)
+      .set('Authorization', `Bearer ${staff.token}`)
+      .send({ autoIssue: true });
+    expect(unconfirmedInv.status).toBe(409);
+    expect(unconfirmedInv.body.error.code).toBe('CONFIRMATION_REQUIRED');
+
+    // Authorized assisted confirmation atomically auto-generates & issues 0% GST invoice!
+    const assistedConf = await request(app)
+      .post(`/api/jobs/${jobId}/assisted-confirm`)
+      .set('Authorization', `Bearer ${staff.token}`)
+      .send({
+        confirmationMethod: 'PAPER_SLIP',
+        explicitAcknowledgement: true,
+        note: 'Ramesh signed field slip #101',
+      });
+    expect(assistedConf.status).toBe(200);
+    expect(assistedConf.body.job.confirmationStatus).toBe('CONFIRMED_ASSISTED');
+    expect(assistedConf.body.job.billingStatus).toBe('INVOICED');
+    expect(assistedConf.body.job.invoice).toBeTruthy();
+
+    // Idempotent call to POST /from-job/:jobId returns 200 with existing invoice (NO duplicate!)
     const invRes = await request(app)
       .post(`/api/billing/invoices/from-job/${jobId}`)
       .set('Authorization', `Bearer ${staff.token}`)
       .send({ autoIssue: true });
-    expect(invRes.status).toBe(201);
+    expect(invRes.status).toBe(200);
+    expect(invRes.body.alreadyExisted).toBe(true);
     const inv = invRes.body.invoice;
     expect(inv.totalAmount).toBe('4000.00');
     expect(inv.taxAmount).toBe('0.00');
@@ -694,18 +725,21 @@ describe('Modules 03, 04 & 05 — Bookings, Concurrency, Jobs, Invoices & Paymen
       .set('Authorization', `Bearer ${owner.token}`)
       .send({
         endMeter: '703.00',
-        farmerConfirmed: true,
         confirmOnBehalf: true,
         reason: 'Desk completion for invoice document test',
       });
     expect(jobDone.status).toBe(200);
+    expect(jobDone.body.job.confirmationStatus).toBe('PENDING');
 
-    const inv = (
-      await request(app)
-        .post(`/api/billing/invoices/from-job/${jobStart.body.job.id}`)
-        .set('Authorization', `Bearer ${staff.token}`)
-        .send({ autoIssue: true })
-    ).body.invoice;
+    // Farmer confirms own completed job -> auto-issues invoice!
+    const conf1 = await request(app)
+      .post(`/api/jobs/${jobStart.body.job.id}/farmer-confirm`)
+      .set('Authorization', `Bearer ${farmer1Login.token}`)
+      .send({ note: 'Confirmed via farmer portal' });
+    expect(conf1.status).toBe(200);
+    expect(conf1.body.job.confirmationStatus).toBe('CONFIRMED_BY_FARMER');
+    expect(conf1.body.job.billingStatus).toBe('INVOICED');
+    const inv = (await request(app).get(`/api/billing/invoices/${conf1.body.job.invoice.id}`).set('Authorization', `Bearer ${staff.token}`)).body.invoice;
 
     // Partial UPI payment WITHOUT reference_no (tests honest null ref + manual verificationStatus)
     const upiNoRef = await request(app)
@@ -965,4 +999,231 @@ describe('Modules 03, 04 & 05 — Bookings, Concurrency, Jobs, Invoices & Paymen
       });
     expect(earlyOverride.status).toBe(201);
   }, 15_000);
+
+  it('covers Migration 008: farmer disputes, re-confirmation, SAVEPOINT recovery, NUMERIC math, seq > 5 digits, rate immutability, RBAC, and cancel requests', async () => {
+    const f1Login = await loginAs(app, '9900000410', 'FarmerPassword!1');
+    const f2Login = await loginAs(app, '9900000411', 'FarmerPassword!1');
+
+    const svcs = (await request(app).get('/api/services').set('Authorization', `Bearer ${owner.token}`)).body.services;
+    const seedDrillSvc = svcs.find((s) => s.code === 'SEED_DRILL');
+    const eqs = (await request(app).get('/api/equipment?limit=50').set('Authorization', `Bearer ${owner.token}`)).body.equipment;
+    const drill1 = eqs.find((e) => e.assetCode === 'SD-01');
+
+    // Re-link op1 (unlinked by the earlier unlink test) so operatorRow1 can run this job normally
+    const relinkOp1 = await request(app)
+      .post(`/api/operators/${operatorRow1.id}/link-user`)
+      .set('Authorization', `Bearer ${owner.token}`)
+      .send({ userId: op1.user.id, identityConfirmed: true, reason: 'Relink for Migration 008 test' });
+    expect(relinkOp1.status).toBe(200);
+
+    // 1. Create booking for farmer1 using Seed Drill (₹900/acre) and schedule + complete with 0 acres (triggers SAVEPOINT recovery!)
+    const bDisp = (
+      await request(app)
+        .post('/api/bookings')
+        .set('Authorization', `Bearer ${staff.token}`)
+        .send({ farmerId: farmer1.id, serviceId: seedDrillSvc.id })
+    ).body.booking;
+    await request(app)
+      .post(`/api/bookings/${bDisp.id}/schedule`)
+      .set('Authorization', `Bearer ${owner.token}`)
+      .send({
+        ...relSlot(5, 120),
+        travelBufferMins: 0,
+        equipmentIds: [tractor1.id, drill1.id],
+        operatorId: operatorRow1.id,
+      });
+    const jStart = await request(app)
+      .post('/api/jobs/start')
+      .set('Authorization', `Bearer ${op1.token}`)
+      .send({ bookingId: bDisp.id, startMeter: '1000.00' });
+    expect(jStart.status).toBe(201);
+    const jId = jStart.body.job.id;
+
+    // Complete with completedAreaAcres = '0' (invalid billable quantity for ACRE service!)
+    const jDone = await request(app)
+      .post(`/api/jobs/${jId}/complete`)
+      .set('Authorization', `Bearer ${op1.token}`)
+      .send({ endMeter: '1002.00', completedAreaAcres: '0' });
+    expect(jDone.status).toBe(200);
+    expect(jDone.body.job.status).toBe('COMPLETED');
+    expect(jDone.body.job.confirmationStatus).toBe('PENDING');
+
+    // Farmer2 CANNOT confirm or dispute farmer1's job (403)
+    expect(
+      (await request(app).post(`/api/jobs/${jId}/farmer-confirm`).set('Authorization', `Bearer ${f2Login.token}`).send({})).status
+    ).toBe(403);
+    expect(
+      (await request(app).post(`/api/jobs/${jId}/farmer-dispute`).set('Authorization', `Bearer ${f2Login.token}`).send({ reason: 'Unauthorized dispute attempt' })).status
+    ).toBe(403);
+
+    // Farmer1 confirms job with 0 acres -> SAVEPOINT catches INVALID_BILLABLE_QUANTITY; job stays COMPLETED & CONFIRMED_BY_FARMER, billing = PENDING_REVIEW!
+    const confZero = await request(app)
+      .post(`/api/jobs/${jId}/farmer-confirm`)
+      .set('Authorization', `Bearer ${f1Login.token}`)
+      .send({ note: 'Confirming before qty review' });
+    expect(confZero.status).toBe(200);
+    expect(confZero.body.job.status).toBe('COMPLETED');
+    expect(confZero.body.job.confirmationStatus).toBe('CONFIRMED_BY_FARMER');
+    expect(confZero.body.job.billingStatus).toBe('PENDING_REVIEW');
+    expect(confZero.body.job.billingReviewReason).toBe('INVALID_BILLABLE_QUANTITY');
+    expect(confZero.body.job.invoice).toBeNull();
+
+    // Farmer1 raises dispute while uninvoiced -> holds invoice in MEASUREMENT_DISPUTED
+    const disp = await request(app)
+      .post(`/api/jobs/${jId}/farmer-dispute`)
+      .set('Authorization', `Bearer ${f1Login.token}`)
+      .send({ reason: 'Actual sown area was 1.155 acres' });
+    expect(disp.status).toBe(200);
+    expect(disp.body.job.confirmationStatus).toBe('DISPUTED');
+    expect(disp.body.job.billingReviewReason).toBe('MEASUREMENT_DISPUTED');
+
+    // STAFF blocked from review-adjust (403)
+    expect(
+      (await request(app).patch(`/api/jobs/${jId}/review-adjust`).set('Authorization', `Bearer ${staff.token}`).send({ completedAreaAcres: '1.155', reason: 'Staff try' })).status
+    ).toBe(403);
+
+    // OWNER adjusts to exact 1.155 acres -> resets confirmationStatus to PENDING (NEVER silently confirms!)
+    const adj = await request(app)
+      .patch(`/api/jobs/${jId}/review-adjust`)
+      .set('Authorization', `Bearer ${owner.token}`)
+      .send({ completedAreaAcres: '1.155', reason: 'Measured plot boundary jointly with farmer' });
+    expect(adj.status).toBe(200);
+    expect(adj.body.job.confirmationStatus).toBe('PENDING');
+    expect(adj.body.job.billingStatus).toBe('PENDING_REVIEW');
+
+    // Set sequence past 5 digits (100000) to prove invoice_no NEVER truncates!
+    await db.query(`SELECT setval('invoice_no_seq', 100000, true)`);
+
+    // Concurrent farmer-confirm submissions -> EXACTLY 1 invoice with exact NUMERIC math (1.155 * 900.00 = 1039.50) & non-truncated sequence!
+    const [cc1, cc2] = await Promise.all([
+      request(app).post(`/api/jobs/${jId}/farmer-confirm`).set('Authorization', `Bearer ${f1Login.token}`).send({ note: 'Accepted revised area' }),
+      request(app).post(`/api/jobs/${jId}/farmer-confirm`).set('Authorization', `Bearer ${f1Login.token}`).send({ note: 'Double tap' }),
+    ]);
+    expect([cc1.status, cc2.status]).toEqual([200, 200]);
+    const finalInv = cc1.body.job.invoice || cc2.body.job.invoice;
+    expect(finalInv).toBeTruthy();
+    expect(finalInv.invoiceNo).toMatch(/^INV-\d{6}-100001$/);
+    expect(finalInv.totalAmount).toBe('1039.50');
+
+    // Only 1 active invoice exists in DB
+    const { rows: invCnt } = await db.query(
+      `SELECT COUNT(*)::int AS cnt FROM invoices WHERE booking_id = $1 AND status <> 'CANCELLED'`,
+      [bDisp.id]
+    );
+    expect(invCnt[0].cnt).toBe(1);
+
+    // Partial unique index uq_invoices_booking_active blocks raw duplicate insert (23505)
+    await expect(
+      db.query(
+        `INSERT INTO invoices (invoice_no, booking_id, farmer_id, status, subtotal, tax_rate, tax_amount, total_amount)
+         VALUES ('INV-DUP-TEST', $1, $2, 'ISSUED', 100, 0, 0, 100)`,
+        [bDisp.id, farmer1.id]
+      )
+    ).rejects.toMatchObject({ code: '23505', constraint: 'uq_invoices_booking_active' });
+
+    // Post-invoice review-adjust blocked with 409 INVOICE_ALREADY_ISSUED
+    const postAdj = await request(app)
+      .patch(`/api/jobs/${jId}/review-adjust`)
+      .set('Authorization', `Bearer ${owner.token}`)
+      .send({ completedAreaAcres: '2.000', reason: 'Post-invoice edit attempt' });
+    expect(postAdj.status).toBe(409);
+    expect(postAdj.body.error.code).toBe('INVOICE_ALREADY_ISSUED');
+
+    // Historical rate & billing_unit immutability triggers reject mutations (55000) while new rate version works!
+    await expect(
+      db.query(`UPDATE rental_rates SET rate = 9999.00 WHERE id = $1`, [bDisp.rateId])
+    ).rejects.toMatchObject({ code: '55000' });
+    await expect(
+      db.query(`UPDATE rental_services SET billing_unit = 'HOUR' WHERE id = $1`, [seedDrillSvc.id])
+    ).rejects.toMatchObject({ code: '55000' });
+    const newRateVer = await request(app)
+      .post(`/api/services/${seedDrillSvc.id}/rates`)
+      .set('Authorization', `Bearer ${owner.token}`)
+      .send({ rate: '950.00', effectiveFrom: '2028-01-01', notes: 'Future rate version allowed' });
+    expect(newRateVer.status).toBe(201);
+
+    // Booking Cancellation Request Workflow (Decision 4)
+    const bCancel = (
+      await request(app)
+        .post('/api/bookings')
+        .set('Authorization', `Bearer ${staff.token}`)
+        .send({ farmerId: farmer1.id, serviceId: rotavatorService.id })
+    ).body.booking;
+    await request(app)
+      .post(`/api/bookings/${bCancel.id}/schedule`)
+      .set('Authorization', `Bearer ${owner.token}`)
+      .send({
+        ...relSlot(120 * 60, 120),
+        travelBufferMins: 30,
+        equipmentIds: [tractor1.id, rotavator1.id],
+        operatorId: operatorRow1.id,
+      });
+
+    // Unrelated farmer2 cannot request cancellation (403)
+    expect(
+      (await request(app).post(`/api/bookings/${bCancel.id}/cancel-request`).set('Authorization', `Bearer ${f2Login.token}`).send({ reason: 'Wrong farmer' })).status
+    ).toBe(403);
+
+    // Farmer1 requests cancellation -> booking status stays SCHEDULED!
+    const creq = await request(app)
+      .post(`/api/bookings/${bCancel.id}/cancel-request`)
+      .set('Authorization', `Bearer ${f1Login.token}`)
+      .send({ reason: 'Field still too wet' });
+    expect(creq.status).toBe(200);
+    expect(creq.body.booking.status).toBe('SCHEDULED');
+    expect(creq.body.booking.cancelRequestStatus).toBe('PENDING');
+
+    // Pending cancellation blocks reschedule and job start (409 CANCELLATION_PENDING)
+    const reschedBlocked = await request(app)
+      .post(`/api/bookings/${bCancel.id}/reschedule`)
+      .set('Authorization', `Bearer ${owner.token}`)
+      .send({
+        ...relSlot(130 * 60, 120),
+        travelBufferMins: 30,
+        equipmentIds: [tractor1.id, rotavator1.id],
+        operatorId: operatorRow1.id,
+      });
+    expect(reschedBlocked.status).toBe(409);
+    expect(reschedBlocked.body.error.code).toBe('CANCELLATION_PENDING');
+
+    const startBlocked = await request(app)
+      .post('/api/jobs/assisted-start')
+      .set('Authorization', `Bearer ${owner.token}`)
+      .send({ bookingId: bCancel.id, confirmOnBehalf: true, allowEarlyStart: true, reason: 'Try start while cancel pending' });
+    expect(startBlocked.status).toBe(409);
+    expect(startBlocked.body.error.code).toBe('CANCELLATION_PENDING');
+
+    // Reject cancellation -> booking stays SCHEDULED; STAFF submits another -> OWNER approves & releases resources!
+    const crej = await request(app)
+      .post(`/api/bookings/${bCancel.id}/cancel-reject`)
+      .set('Authorization', `Bearer ${owner.token}`)
+      .send({ note: 'Machine already on way' });
+    expect(crej.status).toBe(200);
+    expect(crej.body.booking.status).toBe('SCHEDULED');
+    expect(crej.body.booking.cancelRequestStatus).toBe('REJECTED');
+
+    const staffReq = await request(app)
+      .post(`/api/bookings/${bCancel.id}/cancel-request`)
+      .set('Authorization', `Bearer ${staff.token}`)
+      .send({ reason: 'Confirmed phone cancel by farmer' });
+    expect(staffReq.status).toBe(200);
+    expect(staffReq.body.booking.cancelRequestStatus).toBe('PENDING');
+
+    const capprove = await request(app)
+      .post(`/api/bookings/${bCancel.id}/cancel-approve`)
+      .set('Authorization', `Bearer ${owner.token}`)
+      .send({ reason: 'Approved wet-soil cancellation' });
+    expect(capprove.status).toBe(200);
+    expect(capprove.body.booking.status).toBe('CANCELLED');
+    expect(capprove.body.booking.cancelRequestStatus).toBe('APPROVED');
+
+    // Verify equipment/operator assignments released
+    const { rows: activeLeft } = await db.query(
+      `SELECT COUNT(*)::int AS cnt FROM equipment_assignments ea
+         JOIN schedule_slots ss ON ss.id = ea.slot_id
+        WHERE ss.booking_id = $1 AND ea.status = 'ACTIVE'`,
+      [bCancel.id]
+    );
+    expect(activeLeft[0].cnt).toBe(0);
+  }, 20_000);
 });

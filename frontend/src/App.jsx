@@ -126,7 +126,7 @@ export default function App() {
           <Route
             path="/jobs"
             element={
-              <ProtectedRoute allowedRoles={['OWNER', 'MANAGER', 'STAFF', 'OPERATOR']}>
+              <ProtectedRoute allowedRoles={['OWNER', 'MANAGER', 'STAFF', 'OPERATOR', 'FARMER']}>
                 <JobsPage />
               </ProtectedRoute>
             }

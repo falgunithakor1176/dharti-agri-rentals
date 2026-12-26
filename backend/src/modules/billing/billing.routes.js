@@ -33,13 +33,12 @@ export function createBillingRouter({ billingService, authenticate }) {
     requirePermission('invoices:create'),
     validate({ params: jobIdParamSchema, body: createInvoiceFromJobSchema }),
     async (req, res) => {
-      res.status(201).json({
-        invoice: await billingService.createInvoiceFromJob(
-          req.validatedParams.jobId,
-          req.validatedBody,
-          req.auth.userId
-        ),
-      });
+      const { invoice, alreadyExisted } = await billingService.createInvoiceFromJob(
+        req.validatedParams.jobId,
+        req.validatedBody,
+        req.auth.userId
+      );
+      res.status(alreadyExisted ? 200 : 201).json({ invoice, alreadyExisted });
     }
   );
 

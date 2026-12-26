@@ -39,6 +39,17 @@ export function errorHandler(err, req, res, _next) {
     return;
   }
 
+  if (err?.code === '55000') {
+    res.status(409).json({
+      error: {
+        code: 'IMMUTABLE_RECORD',
+        message: err.message || 'This record cannot be modified because dependent records reference it.',
+      },
+      requestId: req.id,
+    });
+    return;
+  }
+
   if (err instanceof AppError) {
     const body = {
       error: {

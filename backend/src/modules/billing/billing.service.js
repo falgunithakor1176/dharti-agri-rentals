@@ -12,6 +12,23 @@ function isDeskUser(roles = []) {
   return roles.some((r) => ['OWNER', 'MANAGER', 'STAFF'].includes(r));
 }
 
+const RECOVERABLE_BILLING_ERROR_CODES = new Set([
+  'INVALID_BILLABLE_QUANTITY',
+  'JOB_NOT_COMPLETED',
+  'CONFIRMATION_REQUIRED',
+  'JOB_DISPUTED',
+]);
+
+function formatInvoiceNo(seqVal) {
+  const numStr = String(seqVal);
+  const padded = numStr.length < 5 ? numStr.padStart(5, '0') : numStr;
+  return `INV-${padded}`;
+}
+
+export function isRecoverableBillingError(err) {
+  return Boolean(err && RECOVERABLE_BILLING_ERROR_CODES.has(err.code));
+}
+
 function buildBusinessInfo(env = {}) {
   return {
     name: env.BUSINESS_NAME || 'Dharti Agri Rentals',
@@ -222,78 +239,200 @@ export function createBillingService({ db, env = {} }) {
       };
     },
 
-    async createInvoiceFromJob(jobId, { autoIssue = true, dueDate = null, notes = null }, actorUserId) {
-      return withTransaction(async (client) => {
-        const { rows: jRows } = await client.query(
-          `SELECT j.*, b.farmer_id, b.service_id, b.rate_id,
-                  s.name AS service_name, s.billing_unit,
-                  rr.rate AS unit_rate
-             FROM jobs j
-             JOIN bookings b ON b.id = j.booking_id
-             JOIN rental_services s ON s.id = b.service_id
-             JOIN rental_rates rr ON rr.id = b.rate_id
-            WHERE j.id = $1 FOR UPDATE`,
-          [jobId]
+    /**
+     * Reusable transactional helper for creating/issuing an invoice from a completed & confirmed job.
+     * Uses exact PostgreSQL NUMERIC arithmetic, non-truncating invoice_no_seq numbering,
+     * and the partial unique index uq_invoices_booking_active for idempotency.
+     * Never silently swallows unexpected infrastructure/serialization errors.
+     */
+    async createInvoiceFromJobOnClient(
+      client,
+      jobId,
+      { autoIssue = true, dueDate = null, notes = null, actorUserId = null, source = 'MANUAL' } = {}
+    ) {
+      const { rows: jRows } = await client.query(
+        `SELECT j.id, j.booking_id, j.status, j.confirmation_status,
+                j.billable_hours, j.actual_hours, j.completed_area_acres, j.rental_days,
+                b.farmer_id, b.service_id, b.rate_id,
+                s.name AS service_name, s.billing_unit,
+                rr.rate::NUMERIC(10,2) AS unit_rate,
+                CASE s.billing_unit
+                  WHEN 'HOUR' THEN COALESCE(j.billable_hours, j.actual_hours, 0)::NUMERIC(10,3)
+                  WHEN 'ACRE' THEN COALESCE(j.completed_area_acres, 0)::NUMERIC(10,3)
+                  ELSE COALESCE(j.rental_days, 1)::NUMERIC(10,3)
+                END AS qty,
+                ROUND(
+                  (CASE s.billing_unit
+                    WHEN 'HOUR' THEN COALESCE(j.billable_hours, j.actual_hours, 0)
+                    WHEN 'ACRE' THEN COALESCE(j.completed_area_acres, 0)
+                    ELSE COALESCE(j.rental_days, 1)
+                  END)::NUMERIC * rr.rate::NUMERIC,
+                  2
+                )::NUMERIC(12,2) AS exact_amount
+           FROM jobs j
+           JOIN bookings b ON b.id = j.booking_id
+           JOIN rental_services s ON s.id = b.service_id
+           JOIN rental_rates rr ON rr.id = b.rate_id
+          WHERE j.id = $1
+          FOR UPDATE OF j`,
+        [jobId]
+      );
+      if (jRows.length === 0) throw new NotFoundError('Job not found', 'JOB_NOT_FOUND');
+      const job = jRows[0];
+
+      if (job.status !== 'COMPLETED') {
+        throw new ConflictError(
+          'Complete the field job before generating an invoice.',
+          'JOB_NOT_COMPLETED'
         );
-        if (jRows.length === 0) throw new NotFoundError('Job not found', 'JOB_NOT_FOUND');
-        const job = jRows[0];
-        if (job.status !== 'COMPLETED') {
-          throw new ConflictError('Complete the field job before generating an invoice.', 'JOB_NOT_COMPLETED');
-        }
+      }
 
-        const { rows: dup } = await client.query(
-          `SELECT id FROM invoices WHERE booking_id = $1 AND status <> 'CANCELLED' LIMIT 1`,
-          [job.booking_id]
+      // Idempotency: return existing active invoice cleanly (NOT treated as failure!)
+      const { rows: existing } = await client.query(
+        `SELECT id, invoice_no FROM invoices WHERE booking_id = $1 AND status <> 'CANCELLED' LIMIT 1`,
+        [job.booking_id]
+      );
+      if (existing.length > 0) {
+        return {
+          invoiceId: String(existing[0].id),
+          invoiceNo: existing[0].invoice_no,
+          alreadyExisted: true,
+        };
+      }
+
+      if (job.confirmation_status === 'DISPUTED') {
+        throw new ConflictError(
+          'Cannot issue an invoice while the job has an unresolved dispute.',
+          'JOB_DISPUTED'
         );
-        if (dup.length > 0) {
-          throw new ConflictError('An active invoice already exists for this booking.', 'INVOICE_EXISTS');
-        }
+      }
+      if (
+        job.confirmation_status !== 'CONFIRMED_BY_FARMER' &&
+        job.confirmation_status !== 'CONFIRMED_ASSISTED'
+      ) {
+        throw new ConflictError(
+          'Farmer confirmation is required before generating an invoice.',
+          'CONFIRMATION_REQUIRED'
+        );
+      }
 
-        let qty = 0;
-        let unitLabel = job.billing_unit;
-        if (job.billing_unit === 'HOUR') {
-          qty = Number(job.billable_hours ?? job.actual_hours ?? 0);
-        } else if (job.billing_unit === 'ACRE') {
-          qty = Number(job.completed_area_acres ?? 0);
-        } else {
-          qty = Number(job.rental_days ?? 1);
-        }
-        if (!Number.isFinite(qty) || qty <= 0) {
-          throw new BadRequestError(
-            `Cannot compute billable quantity for ${job.billing_unit} service. Update job execution figures first.`,
-            undefined,
-            'INVALID_BILLABLE_QUANTITY'
-          );
-        }
+      if (Number(job.qty) <= 0) {
+        throw new BadRequestError(
+          `Cannot compute billable quantity for ${job.billing_unit} service. Update job execution figures first.`,
+          undefined,
+          'INVALID_BILLABLE_QUANTITY'
+        );
+      }
 
-        const unitRate = Number(job.unit_rate);
-        const amount = Number((qty * unitRate).toFixed(2));
-        const status = autoIssue ? 'ISSUED' : 'DRAFT';
+      const { rows: seqRows } = await client.query(
+        `SELECT nextval('invoice_no_seq')::text AS seq,
+                to_char(now() AT TIME ZONE 'Asia/Kolkata', 'YYMMDD') AS yymmdd`
+      );
+      const seqNum = seqRows[0].seq;
+      const invoiceNo = `INV-${seqRows[0].yymmdd}-${seqNum.length < 5 ? seqNum.padStart(5, '0') : seqNum}`;
+      const status = autoIssue ? 'ISSUED' : 'DRAFT';
 
+      let invoiceId;
+      try {
         const { rows: invRows } = await client.query(
           `INSERT INTO invoices
              (invoice_no, booking_id, farmer_id, status, issued_at, subtotal, tax_rate, tax_amount, total_amount, due_date, notes, created_by)
-           VALUES ($1, $2, $3, $4::varchar, CASE WHEN $4::varchar = 'ISSUED' THEN now() ELSE NULL END, $5, 0, 0, $5, $6::date, $7, $8)
-           RETURNING id`,
-          [makeCode('INV'), job.booking_id, job.farmer_id, status, amount.toFixed(2), dueDate, notes, actorUserId]
+           VALUES ($1, $2, $3, $4::varchar, CASE WHEN $4::varchar = 'ISSUED' THEN now() ELSE NULL END, $5::numeric(12,2), 0, 0, $5::numeric(12,2), $6::date, $7, $8)
+           RETURNING id, invoice_no`,
+          [
+            invoiceNo,
+            job.booking_id,
+            job.farmer_id,
+            status,
+            job.exact_amount,
+            dueDate,
+            notes,
+            actorUserId,
+          ]
         );
+        invoiceId = invRows[0].id;
 
         await client.query(
           `INSERT INTO invoice_lines (invoice_id, job_id, line_type, description, quantity, unit, unit_rate, amount)
-           VALUES ($1, $2, 'RENTAL', $3, $4, $5, $6, $7)`,
-          [invRows[0].id, jobId, `${job.service_name} (${qty} ${unitLabel})`, qty.toFixed(3), unitLabel, unitRate.toFixed(2), amount.toFixed(2)]
+           VALUES ($1, $2, 'RENTAL', $3, $4::numeric(10,3), $5, $6::numeric(10,2), $7::numeric(12,2))`,
+          [
+            invoiceId,
+            jobId,
+            `${job.service_name} (${job.qty} ${job.billing_unit})`,
+            job.qty,
+            job.billing_unit,
+            job.unit_rate,
+            job.exact_amount,
+          ]
+        );
+
+        await client.query(
+          `UPDATE jobs
+              SET billing_status = 'INVOICED',
+                  billing_review_reason = NULL,
+                  billing_last_error = NULL,
+                  billing_attempts = billing_attempts + 1,
+                  last_billing_attempt_at = now()
+            WHERE id = $1`,
+          [jobId]
         );
 
         await recordMasterDataAudit(client, {
           entityType: 'INVOICE',
-          entityId: invRows[0].id,
-          action: 'INVOICE_CREATED',
+          entityId: invoiceId,
+          action: source === 'MANUAL' ? 'INVOICE_CREATED' : 'INVOICE_AUTO_ISSUED',
           actorUserId,
-          changes: { after: { bookingId: String(job.booking_id), totalAmount: amount.toFixed(2), status } },
+          changes: {
+            after: {
+              bookingId: String(job.booking_id),
+              jobId: String(jobId),
+              invoiceNo: invRows[0].invoice_no,
+              totalAmount: job.exact_amount,
+              unitRate: job.unit_rate,
+              quantity: job.qty,
+              status,
+              source,
+            },
+          },
         });
 
-        return invRows[0].id;
-      }, db).then((id) => this.getInvoiceById(id));
+        return {
+          invoiceId: String(invoiceId),
+          invoiceNo: invRows[0].invoice_no,
+          alreadyExisted: false,
+        };
+      } catch (err) {
+        if (err?.code === '23505' && err?.constraint === 'uq_invoices_booking_active') {
+          const { rows: winner } = await client.query(
+            `SELECT id, invoice_no FROM invoices WHERE booking_id = $1 AND status <> 'CANCELLED' LIMIT 1`,
+            [job.booking_id]
+          );
+          if (winner.length > 0) {
+            return {
+              invoiceId: String(winner[0].id),
+              invoiceNo: winner[0].invoice_no,
+              alreadyExisted: true,
+            };
+          }
+        }
+        throw err;
+      }
+    },
+
+    async createInvoiceFromJob(jobId, { autoIssue = true, dueDate = null, notes = null } = {}, actorUserId) {
+      const result = await withTransaction(
+        (client) =>
+          this.createInvoiceFromJobOnClient(client, jobId, {
+            autoIssue,
+            dueDate,
+            notes,
+            actorUserId,
+            source: 'MANUAL',
+          }),
+        db
+      );
+      const invoice = await this.getInvoiceById(result.invoiceId);
+      return { invoice, alreadyExisted: result.alreadyExisted };
     },
 
     async issueInvoice(id, actorUserId) {

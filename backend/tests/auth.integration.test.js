@@ -81,6 +81,7 @@ describe('Auth & RBAC integration (PostgreSQL dharti_agri_test)', () => {
       '005_fleet_services_rates_operators.sql',
       '006_bookings_scheduling_jobs_billing.sql',
       '007_job_execution_workflow.sql',
+      '008_farmer_confirm_auto_invoice_rbac_cancel.sql',
     ]);
 
     const m2 = await runMigrations(db);
@@ -93,6 +94,7 @@ describe('Auth & RBAC integration (PostgreSQL dharti_agri_test)', () => {
       '005_fleet_services_rates_operators.sql',
       '006_bookings_scheduling_jobs_billing.sql',
       '007_job_execution_workflow.sql',
+      '008_farmer_confirm_auto_invoice_rbac_cancel.sql',
     ]);
 
     const s1 = await seedRbac(db);
