@@ -82,7 +82,7 @@ flowchart TD
 | # | Module | HLD | LLD | Implementation Status |
 |---|---|---|---|---|
 | 01 | **Authentication & RBAC** | [01-auth-rbac-hld.md](modules/01-auth-rbac-hld.md) | [01-auth-rbac-lld.md](modules/01-auth-rbac-lld.md) | Implemented & verified (Module 01 complete) |
-| 02A | **Villages, Farmers & Fields** | [02a-villages-farmers-fields-hld.md](modules/02a-villages-farmers-fields-hld.md) | [02a-villages-farmers-fields-lld.md](modules/02a-villages-farmers-fields-lld.md) | Backend (36/36 tests) & Frontend implemented (`/villages`, `/farmers`, `/farmers/new`, `/farmers/:id`, `/my-farm`) |
+| 02A | **Villages, Farmers & Fields** | [02a-villages-farmers-fields-hld.md](modules/02a-villages-farmers-fields-hld.md) | [02a-villages-farmers-fields-lld.md](modules/02a-villages-farmers-fields-lld.md) | Accepted (36/36 backend tests, frontend build & smoke test; interactive browser E2E pending) |
 | 02B | Fleet, Equipment, Services & Rates | Planned | Planned | Not started |
 | 02C | Operators, Skills & Availability | Planned | Planned | Not started |
 | 05 | Bookings, Groups & Fair Queue | Planned | Planned | Not started |

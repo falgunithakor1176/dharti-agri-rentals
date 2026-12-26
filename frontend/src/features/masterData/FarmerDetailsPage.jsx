@@ -52,6 +52,8 @@ export default function FarmerDetailsPage() {
   const [linkDrawerOpen, setLinkDrawerOpen] = useState(false);
   const [userSearch, setUserSearch] = useState('');
   const debouncedUserSearch = useDebouncedValue(userSearch, 300);
+  const [selectedUserId, setSelectedUserId] = useState(null);
+  const [identityConfirmed, setIdentityConfirmed] = useState(false);
   const [linkError, setLinkError] = useState('');
   const [unlinkDialogOpen, setUnlinkDialogOpen] = useState(false);
 
@@ -65,11 +67,12 @@ export default function FarmerDetailsPage() {
     queryFn: ({ signal }) => listFieldsByFarmerRequest(id, { status: 'all' }, { signal }),
   });
 
+  const hasLinkSearch = debouncedUserSearch.trim().length >= 2;
   const unlinkedQuery = useQuery({
-    queryKey: ['farmers', 'unlinked-users', { search: debouncedUserSearch, page: 1, limit: 20 }],
+    queryKey: ['farmers', 'unlinked-users', { search: debouncedUserSearch.trim(), page: 1, limit: 10 }],
     queryFn: ({ signal }) =>
-      listUnlinkedUsersRequest({ search: debouncedUserSearch, page: 1, limit: 20 }, { signal }),
-    enabled: linkDrawerOpen,
+      listUnlinkedUsersRequest({ search: debouncedUserSearch.trim(), page: 1, limit: 10 }, { signal }),
+    enabled: linkDrawerOpen && hasLinkSearch,
   });
 
   const invalidateAll = () => {
@@ -309,13 +312,15 @@ export default function FarmerDetailsPage() {
                 disabled={!farmer.isActive}
                 onClick={() => {
                   setLinkError('');
-                  setUserSearch('');
+                  setSelectedUserId(null);
+                  setIdentityConfirmed(false);
+                  setUserSearch(farmer.phone || '');
                   setLinkDrawerOpen(true);
                 }}
-                className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-brand-600 px-4 text-sm font-semibold text-white hover:bg-brand-700 disabled:cursor-not-allowed disabled:opacity-60"
+                className="inline-flex min-h-10 w-full items-center justify-center gap-2 rounded-xl border border-border-subtle bg-white px-4 text-sm font-semibold text-brand-900 transition hover:border-brand-300 hover:bg-brand-50 disabled:cursor-not-allowed disabled:opacity-60"
               >
-                <Link2 className="h-4 w-4" aria-hidden="true" />
-                Link Registered Login
+                <Link2 className="h-4 w-4 text-brand-600" aria-hidden="true" />
+                Connect Login Account
               </button>
             </div>
           )}
@@ -474,8 +479,8 @@ export default function FarmerDetailsPage() {
 
       <FormDrawer
         open={linkDrawerOpen}
-        title="Link Registered Login Account"
-        subtitle={`Verify identity carefully before linking a login to ${farmer.fullName}.`}
+        title="Connect Login Account"
+        subtitle={`Search matching phone, name, or village. Never link without verifying ${farmer.fullName}'s identity.`}
         onClose={() => setLinkDrawerOpen(false)}
       >
         <div className="space-y-4">
@@ -489,46 +494,149 @@ export default function FarmerDetailsPage() {
             </div>
           )}
 
+          <div className="rounded-xl border border-border-subtle bg-surface-muted/50 px-3.5 py-2.5 text-xs text-brand-900/75">
+            Profile: <strong className="text-brand-900">{farmer.fullName}</strong> ·{' '}
+            {farmer.phone} · {farmer.villageName}
+          </div>
+
           <input
             type="search"
             value={userSearch}
-            onChange={(e) => setUserSearch(e.target.value)}
-            placeholder="Search unlinked FARMER logins by name or phone..."
+            onChange={(e) => {
+              setUserSearch(e.target.value);
+              setSelectedUserId(null);
+              setIdentityConfirmed(false);
+            }}
+            placeholder="Search by phone, name, or village (min 2 chars)..."
             className="h-10 w-full rounded-xl border border-border-subtle bg-white px-3 text-sm text-brand-900 focus:border-brand-600 focus:outline-none"
           />
 
-          {unlinkedQuery.isLoading ? (
+          {!hasLinkSearch ? (
+            <p className="rounded-xl border border-dashed border-border-subtle px-4 py-6 text-center text-xs text-brand-900/60">
+              Enter a phone number, name, or village to search matching login accounts. Unrelated
+              accounts are hidden by default.
+            </p>
+          ) : unlinkedQuery.isLoading ? (
             <div className="flex items-center gap-2 py-6 text-sm text-brand-900/60">
               <Loader2 className="h-4 w-4 animate-spin text-brand-600" aria-hidden="true" />
-              Searching accounts...
+              Searching matching accounts...
             </div>
           ) : (unlinkedQuery.data?.users || []).length === 0 ? (
-            <p className="py-6 text-center text-sm text-brand-900/60">
-              No matching unlinked FARMER login accounts found.
+            <p className="rounded-xl border border-dashed border-border-subtle px-4 py-6 text-center text-xs text-brand-900/60">
+              No unlinked FARMER login matches &ldquo;{debouncedUserSearch.trim()}&rdquo;. Try
+              searching by name or village instead.
             </p>
           ) : (
-            <ul className="divide-y divide-border-subtle rounded-xl border border-border-subtle">
-              {(unlinkedQuery.data?.users || []).map((u) => (
-                <li key={u.id} className="flex items-center justify-between gap-3 px-4 py-3">
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-semibold text-brand-900">{u.fullName}</p>
-                    <p className="text-xs text-brand-900/60">
-                      {u.phone}
-                      {u.villageName ? ` · ${u.villageName}` : ''}
-                    </p>
+            (() => {
+              const norm = (s) => String(s || '').trim().toLowerCase();
+              const scored = (unlinkedQuery.data?.users || [])
+                .map((u) => {
+                  const phoneMatch = u.phone === farmer.phone;
+                  const nameMatch = norm(u.fullName) === norm(farmer.fullName);
+                  const villageMatch =
+                    Boolean(u.villageName) && norm(u.villageName) === norm(farmer.villageName);
+                  const score = (phoneMatch ? 4 : 0) + (nameMatch ? 2 : 0) + (villageMatch ? 1 : 0);
+                  return { ...u, phoneMatch, nameMatch, villageMatch, score };
+                })
+                .sort((a, b) => b.score - a.score);
+
+              return (
+                <div className="space-y-3">
+                  <ul className="space-y-2">
+                    {scored.map((u) => {
+                      const isSelected = selectedUserId === u.id;
+                      const mismatches = [
+                        !u.phoneMatch && 'Phone',
+                        !u.nameMatch && 'Name',
+                        !u.villageMatch && 'Village',
+                      ].filter(Boolean);
+
+                      return (
+                        <li key={u.id}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedUserId(u.id);
+                              setIdentityConfirmed(false);
+                            }}
+                            className={`w-full rounded-xl border px-3.5 py-3 text-left transition ${
+                              isSelected
+                                ? 'border-brand-600 bg-brand-50/70 ring-1 ring-brand-600'
+                                : 'border-border-subtle bg-white hover:bg-surface-muted/40'
+                            }`}
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0">
+                                <p className="truncate text-sm font-semibold text-brand-900">
+                                  {u.fullName}
+                                </p>
+                                <p className="text-xs text-brand-900/65">
+                                  {u.phone}
+                                  {u.villageName ? ` · ${u.villageName}` : ' · Village not provided'}
+                                </p>
+                              </div>
+                              <StatusBadge tone={mismatches.length === 0 ? 'green' : 'amber'}>
+                                {mismatches.length === 0 ? 'Exact match' : `${mismatches.length} mismatch`}
+                              </StatusBadge>
+                            </div>
+                            <div className="mt-2 flex flex-wrap gap-1.5 text-[11px]">
+                              <StatusBadge tone={u.phoneMatch ? 'green' : 'red'}>
+                                Phone {u.phoneMatch ? 'matches' : 'differs'}
+                              </StatusBadge>
+                              <StatusBadge tone={u.nameMatch ? 'green' : 'amber'}>
+                                Name {u.nameMatch ? 'matches' : 'differs'}
+                              </StatusBadge>
+                              <StatusBadge tone={u.villageMatch ? 'green' : 'amber'}>
+                                Village {u.villageMatch ? 'matches' : 'differs'}
+                              </StatusBadge>
+                            </div>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+
+                  {selectedUserId && (
+                    <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs font-medium text-amber-950">
+                      <input
+                        type="checkbox"
+                        checked={identityConfirmed}
+                        onChange={(e) => setIdentityConfirmed(e.target.checked)}
+                        className="mt-0.5 h-4 w-4 rounded border-amber-400 text-brand-600"
+                      />
+                      <span>
+                        I explicitly verified this login account belongs to{' '}
+                        <strong>{farmer.fullName}</strong> (not another family member sharing a
+                        phone number).
+                      </span>
+                    </label>
+                  )}
+
+                  <div className="flex justify-end gap-2 border-t border-border-subtle pt-3">
+                    <button
+                      type="button"
+                      onClick={() => setLinkDrawerOpen(false)}
+                      className="inline-flex min-h-10 items-center rounded-xl border border-border-subtle bg-white px-4 text-sm font-semibold text-brand-900 hover:bg-surface-muted"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!selectedUserId || !identityConfirmed || linkMutation.isPending}
+                      onClick={() => linkMutation.mutate(selectedUserId)}
+                      className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-brand-600 px-4 text-sm font-semibold text-white hover:bg-brand-700 disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      {linkMutation.isPending ? (
+                        <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <Link2 className="h-4 w-4" aria-hidden="true" />
+                      )}
+                      Connect Login Account
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    disabled={linkMutation.isPending}
-                    onClick={() => linkMutation.mutate(u.id)}
-                    className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg bg-brand-600 px-3 text-xs font-semibold text-white hover:bg-brand-700 disabled:opacity-60"
-                  >
-                    <Link2 className="h-3.5 w-3.5" aria-hidden="true" />
-                    Link
-                  </button>
-                </li>
-              ))}
-            </ul>
+                </div>
+              );
+            })()
           )}
         </div>
       </FormDrawer>

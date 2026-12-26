@@ -226,7 +226,7 @@ export default function FarmersPage() {
           className="inline-flex h-8 items-center gap-1 rounded-lg bg-brand-600 px-3 text-xs font-semibold text-white hover:bg-brand-700"
         >
           <UserPlus className="h-3.5 w-3.5" aria-hidden="true" />
-          Create Profile
+          Create Farm Profile
         </button>
       ),
     },
@@ -432,7 +432,7 @@ export default function FarmersPage() {
       {/* Create Farmer Profile from Unlinked Login Drawer */}
       <FormDrawer
         open={Boolean(fromUserTarget)}
-        title="Create Farmer Profile from Login"
+        title="Create Farm Profile"
         subtitle={
           fromUserTarget
             ? `${fromUserTarget.fullName} · ${fromUserTarget.phone}`
