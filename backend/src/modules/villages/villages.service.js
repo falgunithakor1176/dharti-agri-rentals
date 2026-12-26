@@ -39,6 +39,26 @@ function toVillageDto(row) {
 
 export function createVillagesService({ db }) {
   return {
+    /**
+     * Minimal non-sensitive lookup projection for registration/booking/job forms.
+     * Deliberately omits farmerCount, activeFieldCount, mappedFieldCount, GPS, and config stats.
+     */
+    async lookupVillages() {
+      const { rows } = await db.query(
+        `SELECT id, name, block_name, district, acre_per_bigha
+           FROM villages
+          WHERE is_active = true
+          ORDER BY lower(name) ASC, id ASC`
+      );
+      return rows.map((r) => ({
+        id: String(r.id),
+        name: r.name,
+        blockName: r.block_name,
+        district: r.district,
+        acrePerBigha: r.acre_per_bigha,
+      }));
+    },
+
     async listVillages(filters) {
       const [{ rows, total }, counts] = await Promise.all([
         listVillages(db, filters),

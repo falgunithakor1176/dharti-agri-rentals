@@ -1,5 +1,8 @@
 export function createVillagesController({ villagesService }) {
   return {
+    async lookup(_req, res) {
+      res.status(200).json({ villages: await villagesService.lookupVillages() });
+    },
     async list(req, res) {
       res.status(200).json(await villagesService.listVillages(req.validatedQuery));
     },

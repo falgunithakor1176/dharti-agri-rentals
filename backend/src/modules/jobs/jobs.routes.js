@@ -9,7 +9,13 @@ export function createJobsRouter({ jobsService, authenticate }) {
 
   router.get('/', requireAnyRole('OWNER', 'MANAGER', 'STAFF', 'OPERATOR'), async (req, res) => {
     const status = typeof req.query.status === 'string' ? req.query.status : 'all';
-    res.status(200).json({ jobs: await jobsService.listJobs({ status }) });
+    const isDesk = req.auth.roles.some((r) => ['OWNER', 'MANAGER', 'STAFF'].includes(r));
+    res.status(200).json({
+      jobs: await jobsService.listJobs({
+        status,
+        operatorUserId: isDesk ? null : req.auth.userId,
+      }),
+    });
   });
 
   router.get(

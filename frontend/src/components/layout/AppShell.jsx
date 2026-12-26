@@ -44,7 +44,7 @@ function buildNavGroups({ hasPermission, hasRole, isHi }) {
   }
 
   const masterData = [];
-  if (hasPermission('villages:read') && !isFarmerOnly) {
+  if (isDeskRole) {
     masterData.push({
       to: '/villages',
       label: isHi ? 'गांव' : 'Villages',
@@ -60,7 +60,7 @@ function buildNavGroups({ hasPermission, hasRole, isHi }) {
       end: false,
     });
   }
-  if (hasPermission('equipment:read') && !isFarmerOnly) {
+  if (isDeskRole || hasRole('MECHANIC')) {
     masterData.push({
       to: '/equipment',
       label: isHi ? 'उपकरण' : 'Equipment',
@@ -68,7 +68,7 @@ function buildNavGroups({ hasPermission, hasRole, isHi }) {
       end: false,
     });
   }
-  if (hasPermission('rates:read') && !isFarmerOnly) {
+  if (isDeskRole || isFarmerOnly) {
     masterData.push({
       to: '/services',
       label: isHi ? 'सेवाएं एवं दरें' : 'Services & Rates',

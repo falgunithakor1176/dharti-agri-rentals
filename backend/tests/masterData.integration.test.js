@@ -245,7 +245,7 @@ describe('Module 02A — Villages, Farmers & Fields integration (dharti_agri_tes
   });
 
   it('enforces RBAC matrix strictly across all 6 roles', async () => {
-    // MECHANIC denied everything in 02A
+    // MECHANIC denied everything in 02A management APIs
     expect(
       (await request(app).get('/api/villages').set('Authorization', `Bearer ${mechanic.token}`)).status
     ).toBe(403);
@@ -256,10 +256,13 @@ describe('Module 02A — Villages, Farmers & Fields integration (dharti_agri_tes
       (await request(app).get('/api/fields/map-pins').set('Authorization', `Bearer ${mechanic.token}`)).status
     ).toBe(403);
 
-    // OPERATOR can list villages (200), blocked from map-summary, farmers directory, and fields
+    // OPERATOR blocked from full villages management, map-summary, farmers directory, and fields
     expect(
       (await request(app).get('/api/villages').set('Authorization', `Bearer ${operator.token}`)).status
-    ).toBe(200);
+    ).toBe(403);
+    expect(
+      (await request(app).get(`/api/villages/${sanwerVillage.id}`).set('Authorization', `Bearer ${operator.token}`)).status
+    ).toBe(403);
     expect(
       (await request(app).get('/api/villages/map-summary').set('Authorization', `Bearer ${operator.token}`)).status
     ).toBe(403);
@@ -270,7 +273,35 @@ describe('Module 02A — Villages, Farmers & Fields integration (dharti_agri_tes
       (await request(app).get('/api/fields/map-pins').set('Authorization', `Bearer ${operator.token}`)).status
     ).toBe(403);
 
-    // STAFF blocked from village mutations, map-summary, and map-pins
+    // FARMER blocked from villages management directory & single village management endpoint
+    expect(
+      (await request(app).get('/api/villages').set('Authorization', `Bearer ${farmerUser1.token}`)).status
+    ).toBe(403);
+    expect(
+      (await request(app).get(`/api/villages/${sanwerVillage.id}`).set('Authorization', `Bearer ${farmerUser1.token}`)).status
+    ).toBe(403);
+    expect(
+      (await request(app).get('/api/villages/map-summary').set('Authorization', `Bearer ${farmerUser1.token}`)).status
+    ).toBe(403);
+
+    // Restricted lookup API works for FARMER & OPERATOR with NO counts, NO GPS, NO summary stats
+    for (const tok of [farmerUser1.token, operator.token, staff.token]) {
+      const lookup = await request(app).get('/api/villages/lookup').set('Authorization', `Bearer ${tok}`);
+      expect(lookup.status).toBe(200);
+      expect(lookup.body.counts).toBeUndefined();
+      expect(lookup.body.villages.length).toBeGreaterThan(0);
+      const row = lookup.body.villages[0];
+      expect(row.farmerCount).toBeUndefined();
+      expect(row.activeFieldCount).toBeUndefined();
+      expect(row.mappedFieldCount).toBeUndefined();
+      expect(row.latitude).toBeUndefined();
+      expect(row.longitude).toBeUndefined();
+    }
+
+    // STAFF has read-only access to /api/villages, blocked from writes, map-summary, and map-pins
+    expect(
+      (await request(app).get('/api/villages').set('Authorization', `Bearer ${staff.token}`)).status
+    ).toBe(200);
     expect(
       (
         await request(app)

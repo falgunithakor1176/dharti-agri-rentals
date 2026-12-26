@@ -61,9 +61,22 @@ function toJobDto(r) {
 
 export function createJobsService({ db }) {
   return {
-    async listJobs({ status = 'all' } = {}) {
-      const whereSql = status && status !== 'all' ? 'WHERE j.status = $1' : '';
-      const params = status && status !== 'all' ? [status] : [];
+    async listJobs({ status = 'all', operatorUserId = null } = {}) {
+      const conditions = [];
+      const params = [];
+      if (status && status !== 'all') {
+        params.push(status);
+        conditions.push(`j.status = $${params.length}`);
+      }
+      if (operatorUserId) {
+        params.push(operatorUserId);
+        conditions.push(`EXISTS (
+          SELECT 1 FROM operator_assignments oa
+          JOIN operators o ON o.id = oa.operator_id
+          WHERE oa.slot_id = j.slot_id AND o.user_id = $${params.length}
+        )`);
+      }
+      const whereSql = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
       const { rows } = await db.query(`${JOB_SELECT} ${whereSql} ORDER BY j.id DESC LIMIT 100`, params);
       return rows.map(toJobDto);
     },

@@ -48,7 +48,7 @@ export default function App() {
           <Route
             path="/villages"
             element={
-              <ProtectedRoute requiredPermission="villages:read">
+              <ProtectedRoute allowedRoles={['OWNER', 'MANAGER', 'STAFF']}>
                 <VillagesPage />
               </ProtectedRoute>
             }
@@ -90,7 +90,7 @@ export default function App() {
           <Route
             path="/equipment"
             element={
-              <ProtectedRoute requiredPermission="equipment:read">
+              <ProtectedRoute allowedRoles={['OWNER', 'MANAGER', 'STAFF', 'MECHANIC']}>
                 <EquipmentPage />
               </ProtectedRoute>
             }

@@ -68,7 +68,7 @@ export default function HomePage() {
     queryKey: ['dashboard', 'villages-counts'],
     queryFn: ({ signal }) =>
       listVillagesRequest({ page: 1, limit: 10, sort: 'farmers_desc' }, { signal }),
-    enabled: hasPermission('villages:read') && !isFarmerOnly,
+    enabled: isDeskRole,
     staleTime: 60_000,
   });
 
@@ -138,9 +138,8 @@ export default function HomePage() {
 
   const hasError =
     (canReadUsers && usersQuery.isError) ||
-    (isDeskRole && (farmersQuery.isError || bookingsStatsQuery.isError || billingStatsQuery.isError)) ||
-    (isOwnerOrManager && mapSummaryQuery.isError) ||
-    (hasPermission('villages:read') && !isFarmerOnly && villagesQuery.isError);
+    (isDeskRole && (farmersQuery.isError || villagesQuery.isError || bookingsStatsQuery.isError || billingStatsQuery.isError)) ||
+    (isOwnerOrManager && mapSummaryQuery.isError);
 
   const bookingCounts = bookingsStatsQuery.data?.counts;
   const billingSummary = billingStatsQuery.data?.summary;
@@ -438,30 +437,21 @@ export default function HomePage() {
 
       {/* Operator Workspace */}
       {isOperatorOnly && (
-        <div className="grid gap-4 sm:grid-cols-2">
-          <SummaryCard
-            label={isHi ? 'सेवा गांव' : 'Service Villages'}
-            value={villageCounts?.total}
-            sub="Read-only village directory"
-            icon={MapPin}
-            loading={villagesQuery.isLoading}
-          />
-          <div className="rounded-2xl border border-border-subtle bg-surface-card p-5 shadow-sm">
-            <div className="flex items-center gap-2 text-sm font-semibold text-brand-900">
-              <CheckCircle2 className="h-4 w-4 text-brand-600" aria-hidden="true" />
-              <span>{isHi ? 'ऑपरेटर कार्य क्षेत्र' : 'Operator Workspace'}</span>
-            </div>
-            <p className="mt-2 text-xs leading-relaxed text-brand-900/70">
-              View your assigned bookings, start field jobs, and record engine meter readings.
-            </p>
-            <div className="mt-3 flex gap-2">
-              <Link to="/bookings" className="text-xs font-semibold text-brand-700 hover:underline">
-                My Assignments
-              </Link>
-              <Link to="/jobs" className="text-xs font-semibold text-brand-700 hover:underline">
-                Field Jobs
-              </Link>
-            </div>
+        <div className="rounded-2xl border border-border-subtle bg-surface-card p-6 shadow-sm">
+          <div className="flex items-center gap-2 text-sm font-semibold text-brand-900">
+            <CheckCircle2 className="h-4 w-4 text-brand-600" aria-hidden="true" />
+            <span>{isHi ? 'ऑपरेटर कार्य क्षेत्र' : 'Operator Workspace'}</span>
+          </div>
+          <p className="mt-2 text-xs leading-relaxed text-brand-900/70">
+            View your assigned bookings, start field jobs, and record engine meter readings.
+          </p>
+          <div className="mt-4 flex flex-wrap gap-2.5">
+            <Link to="/bookings" className="inline-flex min-h-10 items-center rounded-xl bg-brand-600 px-4 text-xs font-semibold text-white hover:bg-brand-700">
+              My Assignments
+            </Link>
+            <Link to="/jobs" className="inline-flex min-h-10 items-center rounded-xl border border-border-subtle bg-white px-4 text-xs font-semibold text-brand-900 hover:bg-surface-muted">
+              Field Jobs
+            </Link>
           </div>
         </div>
       )}

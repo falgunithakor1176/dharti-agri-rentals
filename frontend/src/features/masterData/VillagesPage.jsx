@@ -38,7 +38,7 @@ export default function VillagesPage() {
   const isHi = lang === 'hi';
   const queryClient = useQueryClient();
 
-  const canManage = hasPermission('villages:manage');
+  const canManage = hasRole('OWNER') || hasRole('MANAGER');
   const canViewMap = hasRole('OWNER') || hasRole('MANAGER');
 
   const [viewMode, setViewMode] = useState('table');
