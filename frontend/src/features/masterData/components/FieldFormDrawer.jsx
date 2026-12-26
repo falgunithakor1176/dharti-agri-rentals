@@ -98,6 +98,7 @@ export default function FieldFormDrawer({
       queryClient.invalidateQueries({ queryKey: ['farmers', 'fields', String(farmerId)] });
       queryClient.invalidateQueries({ queryKey: ['farmers', 'list'] });
       queryClient.invalidateQueries({ queryKey: ['villages'] });
+      queryClient.invalidateQueries({ queryKey: ['fields'] });
       queryClient.invalidateQueries({ queryKey: ['dashboard'] });
       onClose();
     },

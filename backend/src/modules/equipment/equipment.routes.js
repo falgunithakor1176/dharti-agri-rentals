@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { validate } from '../../middleware/validate.js';
-import { requirePasswordChanged, requirePermission } from '../../middleware/authorize.js';
+import { requireAnyRole, requirePasswordChanged, requirePermission } from '../../middleware/authorize.js';
 import {
   createEquipmentSchema,
   equipmentIdParamSchema,
@@ -13,13 +13,13 @@ export function createEquipmentRouter({ equipmentService, authenticate }) {
   const router = Router();
   router.use(authenticate, requirePasswordChanged);
 
-  router.get('/categories', requirePermission('equipment:read'), async (_req, res) => {
+  router.get('/categories', requireAnyRole('OWNER', 'MANAGER', 'STAFF', 'MECHANIC'), async (_req, res) => {
     res.status(200).json({ categories: await equipmentService.listCategories() });
   });
 
   router.get(
     '/',
-    requirePermission('equipment:read'),
+    requireAnyRole('OWNER', 'MANAGER', 'STAFF', 'MECHANIC'),
     validate({ query: listEquipmentQuerySchema }),
     async (req, res) => {
       res.status(200).json(await equipmentService.listEquipment(req.validatedQuery));
@@ -28,7 +28,7 @@ export function createEquipmentRouter({ equipmentService, authenticate }) {
 
   router.get(
     '/:id',
-    requirePermission('equipment:read'),
+    requireAnyRole('OWNER', 'MANAGER', 'STAFF', 'MECHANIC'),
     validate({ params: equipmentIdParamSchema }),
     async (req, res) => {
       res.status(200).json({ equipment: await equipmentService.getById(req.validatedParams.id) });

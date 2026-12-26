@@ -82,6 +82,7 @@ export function FarmerFormBody({
       queryClient.invalidateQueries({ queryKey: ['farmers'] });
       queryClient.invalidateQueries({ queryKey: ['villages'] });
       queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      queryClient.invalidateQueries({ queryKey: ['public', 'overview'] });
       onSuccess(res.farmer);
     },
     onError: (err) => {

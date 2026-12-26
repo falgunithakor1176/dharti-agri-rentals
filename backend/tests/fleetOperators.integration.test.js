@@ -138,9 +138,11 @@ describe('Module 02B & 02C — Fleet, Services/Rates & Operators (dharti_agri_te
       .send({ categoryId: tractorCat.id, assetCode: 'TR-99', name: 'Blocked' });
     expect(staffDenied.status).toBe(403);
 
-    // FARMER blocked from equipment list
+    // FARMER & OPERATOR blocked from full equipment directory
     const farmerDenied = await request(app).get('/api/equipment').set('Authorization', `Bearer ${farmer.token}`);
     expect(farmerDenied.status).toBe(403);
+    const opDenied = await request(app).get('/api/equipment').set('Authorization', `Bearer ${operator.token}`);
+    expect(opDenied.status).toBe(403);
 
     // OWNER creates TR-09 & duplicate asset code returns 409
     const created = await request(app)

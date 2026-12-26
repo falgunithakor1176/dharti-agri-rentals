@@ -85,6 +85,7 @@ export default function VillagesPage() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['villages'] });
       queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      queryClient.invalidateQueries({ queryKey: ['public', 'overview'] });
       setToggleTarget(null);
     },
   });

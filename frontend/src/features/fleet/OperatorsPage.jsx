@@ -61,6 +61,8 @@ export default function OperatorsPage() {
       }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['operators'] });
+      queryClient.invalidateQueries({ queryKey: ['bookings', 'availability'] });
+      queryClient.invalidateQueries({ queryKey: ['public', 'overview'] });
       setEditing(null);
     },
     onError: (err) => setDrawerError(err.message || 'Could not update operator.'),
@@ -80,6 +82,7 @@ export default function OperatorsPage() {
       setLeaveReason('');
       setDrawerError('');
       queryClient.invalidateQueries({ queryKey: ['operators'] });
+      queryClient.invalidateQueries({ queryKey: ['bookings', 'availability'] });
       setEditing(null);
     },
     onError: (err) => setDrawerError(err.message || 'Could not add leave block.'),
@@ -87,7 +90,10 @@ export default function OperatorsPage() {
 
   const cancelLeaveMutation = useMutation({
     mutationFn: ({ opId, unavailId }) => cancelOperatorLeaveRequest(opId, unavailId),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['operators'] }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['operators'] });
+      queryClient.invalidateQueries({ queryKey: ['bookings', 'availability'] });
+    },
   });
 
   const operators = operatorsQuery.data?.operators || [];

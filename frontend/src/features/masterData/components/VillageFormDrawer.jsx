@@ -74,6 +74,7 @@ export default function VillageFormDrawer({ open, village = null, onClose }) {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['villages'] });
       queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      queryClient.invalidateQueries({ queryKey: ['public', 'overview'] });
       onClose();
     },
     onError: (err) => {

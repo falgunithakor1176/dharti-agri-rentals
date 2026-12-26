@@ -81,7 +81,9 @@ export default function FarmerDetailsPage() {
     queryClient.invalidateQueries({ queryKey: ['farmers', 'list'] });
     queryClient.invalidateQueries({ queryKey: ['farmers', 'unlinked-users'] });
     queryClient.invalidateQueries({ queryKey: ['villages'] });
+    queryClient.invalidateQueries({ queryKey: ['fields'] });
     queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+    queryClient.invalidateQueries({ queryKey: ['public', 'overview'] });
   };
 
   const farmerStatusMutation = useMutation({

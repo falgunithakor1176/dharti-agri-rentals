@@ -97,6 +97,7 @@ export default function EquipmentPage() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['equipment'] });
+      queryClient.invalidateQueries({ queryKey: ['bookings', 'availability'] });
       queryClient.invalidateQueries({ queryKey: ['dashboard'] });
       setDrawerOpen(false);
       setEditing(null);
