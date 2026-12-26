@@ -4,6 +4,8 @@ import {
   ChevronLeft,
   ChevronRight,
   Globe,
+  HardHat,
+  IndianRupee,
   LayoutDashboard,
   LogOut,
   MapPin,
@@ -55,6 +57,30 @@ function buildNavGroups({ hasPermission, hasRole, isHi }) {
       end: false,
     });
   }
+  if (hasPermission('equipment:read') && !isFarmerOnly) {
+    masterData.push({
+      to: '/equipment',
+      label: isHi ? 'उपकरण' : 'Equipment',
+      icon: Tractor,
+      end: false,
+    });
+  }
+  if (hasPermission('rates:read') && !isFarmerOnly) {
+    masterData.push({
+      to: '/services',
+      label: isHi ? 'सेवाएं एवं दरें' : 'Services & Rates',
+      icon: IndianRupee,
+      end: false,
+    });
+  }
+  if (isDeskRole) {
+    masterData.push({
+      to: '/operators',
+      label: isHi ? 'ऑपरेटर' : 'Operators',
+      icon: HardHat,
+      end: false,
+    });
+  }
 
   const system = [];
   if (hasPermission('users:read')) {
@@ -80,6 +106,9 @@ function buildNavGroups({ hasPermission, hasRole, isHi }) {
 function getBreadcrumbLabel(pathname, isHi) {
   if (pathname === '/workspace') return isHi ? 'ओवरव्यू' : 'Overview';
   if (pathname.startsWith('/villages')) return isHi ? 'गांव' : 'Villages';
+  if (pathname.startsWith('/equipment')) return isHi ? 'उपकरण' : 'Equipment';
+  if (pathname.startsWith('/services')) return isHi ? 'सेवाएं एवं दरें' : 'Services & Rates';
+  if (pathname.startsWith('/operators')) return isHi ? 'ऑपरेटर' : 'Operators';
   if (pathname === '/farmers/new') return isHi ? 'नया किसान' : 'New Farmer';
   if (pathname.startsWith('/farmers/')) return isHi ? 'किसान विवरण' : 'Farmer Details';
   if (pathname.startsWith('/farmers')) return isHi ? 'किसान' : 'Farmers';

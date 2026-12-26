@@ -13,6 +13,9 @@ import FarmersPage from '@/features/masterData/FarmersPage';
 import FarmerFormPage from '@/features/masterData/FarmerFormPage';
 import FarmerDetailsPage from '@/features/masterData/FarmerDetailsPage';
 import MyFarmPage from '@/features/masterData/MyFarmPage';
+import EquipmentPage from '@/features/fleet/EquipmentPage';
+import ServicesRatesPage from '@/features/fleet/ServicesRatesPage';
+import OperatorsPage from '@/features/fleet/OperatorsPage';
 import NotFoundPage from '@/pages/NotFoundPage';
 
 export default function App() {
@@ -76,6 +79,32 @@ export default function App() {
             element={
               <ProtectedRoute allowedRoles={['FARMER']}>
                 <MyFarmPage />
+              </ProtectedRoute>
+            }
+          />
+
+          {/* Module 02B & 02C — Fleet, Services/Rates & Operators */}
+          <Route
+            path="/equipment"
+            element={
+              <ProtectedRoute requiredPermission="equipment:read">
+                <EquipmentPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/services"
+            element={
+              <ProtectedRoute requiredPermission="rates:read">
+                <ServicesRatesPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/operators"
+            element={
+              <ProtectedRoute allowedRoles={['OWNER', 'MANAGER', 'STAFF']}>
+                <OperatorsPage />
               </ProtectedRoute>
             }
           />

@@ -25,6 +25,12 @@ import { createFarmersRouter } from './modules/farmers/farmers.routes.js';
 import { createFieldsService } from './modules/fields/fields.service.js';
 import { createFieldsController } from './modules/fields/fields.controller.js';
 import { createFieldsRouter } from './modules/fields/fields.routes.js';
+import { createEquipmentService } from './modules/equipment/equipment.service.js';
+import { createEquipmentRouter } from './modules/equipment/equipment.routes.js';
+import { createServicesService } from './modules/services/services.service.js';
+import { createServicesRouter } from './modules/services/services.routes.js';
+import { createOperatorsService } from './modules/operators/operators.service.js';
+import { createOperatorsRouter } from './modules/operators/operators.routes.js';
 
 export function createApp({ db = getPool(), env = getEnv(), logger = defaultLogger, rateLimitOptions } = {}) {
   const app = express();
@@ -88,6 +94,15 @@ export function createApp({ db = getPool(), env = getEnv(), logger = defaultLogg
   const farmersController = createFarmersController({ farmersService });
   app.use('/api/farmers', createFarmersRouter({ farmersController, fieldsController, authenticate }));
   app.use('/api/fields', createFieldsRouter({ fieldsController, authenticate }));
+
+  const equipmentService = createEquipmentService({ db });
+  app.use('/api/equipment', createEquipmentRouter({ equipmentService, authenticate }));
+
+  const servicesService = createServicesService({ db });
+  app.use('/api/services', createServicesRouter({ servicesService, authenticate }));
+
+  const operatorsService = createOperatorsService({ db });
+  app.use('/api/operators', createOperatorsRouter({ operatorsService, authenticate }));
 
   app.use(notFoundHandler);
   app.use(errorHandler);

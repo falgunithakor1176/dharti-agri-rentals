@@ -1,0 +1,86 @@
+import { Router } from 'express';
+import { validate } from '../../middleware/validate.js';
+import { requirePasswordChanged, requirePermission } from '../../middleware/authorize.js';
+import {
+  createEquipmentSchema,
+  equipmentIdParamSchema,
+  equipmentReasonSchema,
+  listEquipmentQuerySchema,
+  updateEquipmentSchema,
+} from './equipment.schemas.js';
+
+export function createEquipmentRouter({ equipmentService, authenticate }) {
+  const router = Router();
+  router.use(authenticate, requirePasswordChanged);
+
+  router.get('/categories', requirePermission('equipment:read'), async (_req, res) => {
+    res.status(200).json({ categories: await equipmentService.listCategories() });
+  });
+
+  router.get(
+    '/',
+    requirePermission('equipment:read'),
+    validate({ query: listEquipmentQuerySchema }),
+    async (req, res) => {
+      res.status(200).json(await equipmentService.listEquipment(req.validatedQuery));
+    }
+  );
+
+  router.get(
+    '/:id',
+    requirePermission('equipment:read'),
+    validate({ params: equipmentIdParamSchema }),
+    async (req, res) => {
+      res.status(200).json({ equipment: await equipmentService.getById(req.validatedParams.id) });
+    }
+  );
+
+  router.post(
+    '/',
+    requirePermission('equipment:manage'),
+    validate({ body: createEquipmentSchema }),
+    async (req, res) => {
+      res.status(201).json({ equipment: await equipmentService.create(req.validatedBody, req.auth.userId) });
+    }
+  );
+
+  router.patch(
+    '/:id',
+    requirePermission('equipment:manage'),
+    validate({ params: equipmentIdParamSchema, body: updateEquipmentSchema }),
+    async (req, res) => {
+      res.status(200).json({
+        equipment: await equipmentService.update(req.validatedParams.id, req.validatedBody, req.auth.userId),
+      });
+    }
+  );
+
+  router.patch(
+    '/:id/deactivate',
+    requirePermission('equipment:manage'),
+    validate({ params: equipmentIdParamSchema, body: equipmentReasonSchema }),
+    async (req, res) => {
+      res.status(200).json({
+        equipment: await equipmentService.setActive(
+          req.validatedParams.id,
+          false,
+          req.validatedBody?.reason,
+          req.auth.userId
+        ),
+      });
+    }
+  );
+
+  router.patch(
+    '/:id/reactivate',
+    requirePermission('equipment:manage'),
+    validate({ params: equipmentIdParamSchema }),
+    async (req, res) => {
+      res.status(200).json({
+        equipment: await equipmentService.setActive(req.validatedParams.id, true, null, req.auth.userId),
+      });
+    }
+  );
+
+  return router;
+}
