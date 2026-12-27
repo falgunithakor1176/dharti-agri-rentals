@@ -97,7 +97,7 @@ describe('Modules 03, 04 & 05 — Bookings, Concurrency, Jobs, Invoices & Paymen
     }
 
     await db.query(`
-      DROP TABLE IF EXISTS notifications, farmer_follow_ups, subsidy_claims, refund_requests, invoice_credit_notes, operator_wage_entries, tool_rentals, maintenance_parts_used, spare_part_movements, maintenance_tickets, spare_parts, fuel_stock_movements, fuel_logs, fuel_purchases, fuel_tanks, fuel_suppliers, payments, invoice_lines, invoices, hour_meter_readings, jobs, operator_assignments, equipment_assignments, schedule_slots, booking_status_history, bookings, booking_groups, operator_unavailability, operator_wage_rates, operator_skills, operators, rental_rates, service_requirements, rental_services, equipment, equipment_categories, master_data_audit_logs, fields, farmers, villages, auth_audit_logs, auth_sessions, role_permissions, permissions, user_roles, roles, users, schema_migrations CASCADE;
+      DROP TABLE IF EXISTS razorpay_test_orders, notifications, farmer_follow_ups, subsidy_claims, refund_requests, invoice_credit_notes, operator_wage_entries, tool_rentals, maintenance_parts_used, spare_part_movements, maintenance_tickets, spare_parts, fuel_stock_movements, fuel_logs, fuel_purchases, fuel_tanks, fuel_suppliers, payments, invoice_lines, invoices, hour_meter_readings, jobs, operator_assignments, equipment_assignments, schedule_slots, booking_status_history, bookings, booking_groups, operator_unavailability, operator_wage_rates, operator_skills, operators, rental_rates, service_requirements, rental_services, equipment, equipment_categories, master_data_audit_logs, fields, farmers, villages, auth_audit_logs, auth_sessions, role_permissions, permissions, user_roles, roles, users, schema_migrations CASCADE;
       DROP FUNCTION IF EXISTS set_updated_at(), prevent_row_modification() CASCADE;
     `);
 
@@ -963,7 +963,7 @@ describe('Modules 03, 04 & 05 — Bookings, Concurrency, Jobs, Invoices & Paymen
     expect(auditRows.some((r) => r.action === 'JOB_STARTED_ASSISTED' && r.changes?.after?.assignedOperatorId === offlineOpId)).toBe(true);
     expect(auditRows.some((r) => r.action === 'JOB_COMPLETED_ASSISTED' && r.reason === 'Offline operator submitted paper slip')).toBe(true);
 
-    // 3. Early-start > 60 min before slot blocked -> 409 TOO_EARLY_TO_START; override allowed with reason
+    // 3. Assigned operators can start even six hours before the slot.
     const bEarly = (
       await request(app)
         .post('/api/bookings')
@@ -980,24 +980,11 @@ describe('Modules 03, 04 & 05 — Bookings, Concurrency, Jobs, Invoices & Paymen
         operatorId: operatorRow2.id,
       });
 
-    const tooEarlyOp = await request(app)
+    const earlyStart = await request(app)
       .post('/api/jobs/start')
       .set('Authorization', `Bearer ${op2.token}`)
       .send({ bookingId: bEarly.id, startMeter: '900.00' });
-    expect(tooEarlyOp.status).toBe(409);
-    expect(tooEarlyOp.body.error.code).toBe('TOO_EARLY_TO_START');
-
-    const earlyOverride = await request(app)
-      .post('/api/jobs/assisted-start')
-      .set('Authorization', `Bearer ${owner.token}`)
-      .send({
-        bookingId: bEarly.id,
-        startMeter: '900.00',
-        confirmOnBehalf: true,
-        allowEarlyStart: true,
-        reason: 'Farmer requested early dispatch before rain',
-      });
-    expect(earlyOverride.status).toBe(201);
+    expect(earlyStart.status).toBe(201);
   }, 15_000);
 
   it('covers Migration 008: farmer disputes, re-confirmation, SAVEPOINT recovery, NUMERIC math, seq > 5 digits, rate immutability, RBAC, and cancel requests', async () => {
@@ -1189,7 +1176,7 @@ describe('Modules 03, 04 & 05 — Bookings, Concurrency, Jobs, Invoices & Paymen
     const startBlocked = await request(app)
       .post('/api/jobs/assisted-start')
       .set('Authorization', `Bearer ${owner.token}`)
-      .send({ bookingId: bCancel.id, confirmOnBehalf: true, allowEarlyStart: true, reason: 'Try start while cancel pending' });
+      .send({ bookingId: bCancel.id, confirmOnBehalf: true, reason: 'Try start while cancel pending' });
     expect(startBlocked.status).toBe(409);
     expect(startBlocked.body.error.code).toBe('CANCELLATION_PENDING');
 

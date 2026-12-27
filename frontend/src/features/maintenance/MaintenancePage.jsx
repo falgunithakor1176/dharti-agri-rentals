@@ -242,16 +242,16 @@ export default function MaintenancePage() {
                 header: isHi ? 'कार्रवाई' : 'Actions',
                 render: (t) => (
                   <div className="flex flex-wrap gap-1.5">
-                    {isSupervisor && ['REPORTED', 'ASSIGNED'].includes(t.status) && (
+                    {isSupervisor && (['REPORTED', 'ASSIGNED'].includes(t.status) || (t.status === 'IN_PROGRESS' && !t.assignedMechanicUserId)) && (
                       <button type="button" onClick={() => { setAssignTarget(t); setSelectedMechanic(t.assignedMechanicUserId || ''); }} className="rounded-md border border-slate-300 px-2 py-1 text-xs font-medium">Assign</button>
                     )}
-                    {canManageWork && ['REPORTED', 'ASSIGNED'].includes(t.status) && (
+                    {canManageWork && t.status === 'ASSIGNED' && t.assignedMechanicUserId && (
                       <button type="button" onClick={() => startMut.mutate(t.id)} className="rounded-md bg-sky-600 px-2 py-1 text-xs font-medium text-white">Start</button>
                     )}
-                    {canConsume && ['ASSIGNED', 'IN_PROGRESS'].includes(t.status) && (
+                    {canConsume && t.status === 'IN_PROGRESS' && t.assignedMechanicUserId && (
                       <button type="button" onClick={() => setConsumeTarget(t)} className="rounded-md border border-[#245943]/30 px-2 py-1 text-xs font-medium text-[#245943]">+ Part</button>
                     )}
-                    {canManageWork && ['ASSIGNED', 'IN_PROGRESS'].includes(t.status) && (
+                    {canManageWork && t.status === 'IN_PROGRESS' && t.assignedMechanicUserId && (
                       <button type="button" onClick={() => setReadyTarget(t)} className="rounded-md bg-amber-600 px-2 py-1 text-xs font-medium text-white">Mark Ready</button>
                     )}
                     {isSupervisor && t.status === 'READY_FOR_VERIFICATION' && (

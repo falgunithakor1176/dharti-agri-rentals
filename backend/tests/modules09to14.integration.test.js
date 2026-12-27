@@ -94,7 +94,7 @@ describe('Core Modules 09, 10, 04-Wages, 11-12-Ext, 13 & 14 (dharti_agri_test)',
     }
 
     await db.query(`
-      DROP TABLE IF EXISTS notifications, farmer_follow_ups, subsidy_claims, refund_requests, invoice_credit_notes, operator_wage_entries, tool_rentals, maintenance_parts_used, spare_part_movements, maintenance_tickets, spare_parts, fuel_stock_movements, fuel_logs, fuel_purchases, fuel_tanks, fuel_suppliers, payments, invoice_lines, invoices, hour_meter_readings, jobs, operator_assignments, equipment_assignments, schedule_slots, booking_status_history, bookings, booking_groups, operator_unavailability, operator_wage_rates, operator_skills, operators, rental_rates, service_requirements, rental_services, equipment, equipment_categories, master_data_audit_logs, fields, farmers, villages, auth_audit_logs, auth_sessions, role_permissions, permissions, user_roles, roles, users, schema_migrations CASCADE;
+      DROP TABLE IF EXISTS razorpay_test_orders, notifications, farmer_follow_ups, subsidy_claims, refund_requests, invoice_credit_notes, operator_wage_entries, tool_rentals, maintenance_parts_used, spare_part_movements, maintenance_tickets, spare_parts, fuel_stock_movements, fuel_logs, fuel_purchases, fuel_tanks, fuel_suppliers, payments, invoice_lines, invoices, hour_meter_readings, jobs, operator_assignments, equipment_assignments, schedule_slots, booking_status_history, bookings, booking_groups, operator_unavailability, operator_wage_rates, operator_skills, operators, rental_rates, service_requirements, rental_services, equipment, equipment_categories, master_data_audit_logs, fields, farmers, villages, auth_audit_logs, auth_sessions, role_permissions, permissions, user_roles, roles, users, schema_migrations CASCADE;
       DROP FUNCTION IF EXISTS set_updated_at(), prevent_row_modification(), prevent_referenced_rate_mutation(), prevent_referenced_service_unit_mutation() CASCADE;
       DROP SEQUENCE IF EXISTS invoice_no_seq, fuel_purchase_no_seq, fuel_log_no_seq, maintenance_ticket_no_seq, tool_rental_no_seq, wage_entry_no_seq, credit_note_no_seq, refund_request_no_seq, subsidy_claim_no_seq, follow_up_no_seq CASCADE;
     `);
@@ -232,11 +232,15 @@ describe('Core Modules 09, 10, 04-Wages, 11-12-Ext, 13 & 14 (dharti_agri_test)',
     const ticketId = tRes.body.ticket.id;
 
     // Manager assigns mechanic 1
+    await request(app).post(`/api/maintenance/tickets/${ticketId}/start`)
+      .set('Authorization', `Bearer ${owner.token}`).expect(409);
     const assign = await request(app)
       .post(`/api/maintenance/tickets/${ticketId}/assign`)
       .set('Authorization', `Bearer ${manager.token}`)
       .send({ mechanicUserId: mechanic.user.id });
     expect(assign.status).toBe(200);
+    await request(app).post(`/api/maintenance/tickets/${ticketId}/parts`)
+      .set('Authorization', `Bearer ${mechanic.token}`).send({ partId: part.id, qty: '1' }).expect(409);
 
     // Mechanic 2 CANNOT view mechanic 1's assigned ticket (403)
     const crossMech = await request(app)
@@ -424,5 +428,26 @@ describe('Core Modules 09, 10, 04-Wages, 11-12-Ext, 13 & 14 (dharti_agri_test)',
     expect(csv.status).toBe(200);
     expect(csv.headers['content-type']).toContain('text/csv');
     expect((await request(app).get('/api/reports/export/invoices.csv').set('Authorization', `Bearer ${staff.token}`)).status).toBe(403);
+  });
+
+  it('reviews farmer tool requests, corrects dates and records a single deposit', async () => {
+    const post = (actor, path, body) => request(app).post('/api/tools' + path)
+      .set('Authorization', `Bearer ${actor.token}`).send(body);
+    const future = new Date(Date.now() + 86400000).toISOString();
+    const data = { equipmentId: String(tool1.id), serviceId: String(toolService.id), expectedReturnAt: future };
+    await post(farmer1, '', { ...data, expectedReturnAt: new Date(0).toISOString() }).expect(400);
+    const first = (await post(farmer1, '', data).expect(201)).body.rental;
+    await post(farmer1, '/' + first.id + '/decline', { reason: 'Unavailable' }).expect(403);
+    await post(owner, '/' + first.id + '/decline', { reason: 'Unavailable' }).expect(200);
+    await post(owner, '/' + first.id + '/checkout', {}).expect(409);
+    const second = (await post(farmer1, '', data).expect(201)).body.rental;
+    const path = '/' + second.id + '/checkout';
+    await db.query("UPDATE tool_rentals SET expected_return_at = now() - interval '1 day' WHERE id = $1", [second.id]);
+    await post(staff, path, {}).expect(400);
+    const body = { expectedReturnAt: future, conditionOut: 'Good', collectDeposit: true };
+    await post(staff, path, body).expect(200);
+    await post(staff, path, body).expect(409);
+    const receipt = await db.query("SELECT amount FROM payments WHERE tool_rental_id=$1 AND payment_kind='DEPOSIT_RECEIVED'", [second.id]);
+    expect(receipt.rows).toEqual([{ amount: second.depositSnapshot }]);
   });
 });

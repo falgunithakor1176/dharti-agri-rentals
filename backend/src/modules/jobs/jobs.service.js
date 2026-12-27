@@ -4,8 +4,6 @@ import { recordMasterDataAudit } from '../audit/masterDataAudit.repository.js';
 import { isRecoverableBillingError } from '../billing/billing.service.js';
 import { createNotification, resolveFarmerUserId } from '../notifications/notifications.service.js';
 
-export const EARLY_START_GRACE_MS = 60 * 60_000;
-
 function isSupervisorRole(roles = []) {
   return roles.some((r) => ['OWNER', 'MANAGER'].includes(r));
 }
@@ -252,7 +250,7 @@ export function createJobsService({ db, billingService = null }) {
     }
   }
 
-  async function executeStart(client, { bookingId, startMeter, notes, actorUserId, executionMode, reason = null, allowEarlyStart = false }) {
+  async function executeStart(client, { bookingId, startMeter, notes, actorUserId, executionMode, reason = null }) {
     const { rows: bRows } = await client.query('SELECT * FROM bookings WHERE id = $1 FOR UPDATE', [bookingId]);
     if (bRows.length === 0) throw new NotFoundError('Booking not found', 'BOOKING_NOT_FOUND');
     if (bRows[0].status !== 'SCHEDULED') {
@@ -278,15 +276,6 @@ export function createJobsService({ db, billingService = null }) {
       throw new ConflictError('No active schedule slot found for this booking.', 'NO_ACTIVE_SLOT');
     }
     const slot = slotRows[0];
-
-    const slotStartMs = new Date(slot.start_at).getTime();
-    const isTooEarly = Date.now() < slotStartMs - EARLY_START_GRACE_MS;
-    if (isTooEarly && !allowEarlyStart) {
-      throw new ConflictError(
-        'This job is scheduled more than 60 minutes in the future. Wait until closer to the scheduled slot or use authorized early-start override.',
-        'TOO_EARLY_TO_START'
-      );
-    }
 
     let assignedOperatorId = null;
     if (executionMode === 'OPERATOR') {
@@ -378,7 +367,7 @@ export function createJobsService({ db, billingService = null }) {
           bookingId: String(bookingId),
           executionMode,
           assignedOperatorId: assignedOperatorId ? String(assignedOperatorId) : null,
-          allowEarlyStart: Boolean(isTooEarly && allowEarlyStart),
+          startedBeforeSlot: Date.now() < new Date(slot.start_at).getTime(),
           startMeter: startMeter ?? null,
         },
       },
@@ -622,7 +611,7 @@ export function createJobsService({ db, billingService = null }) {
       );
     },
 
-    async assistedStartJob({ bookingId, startMeter, notes, reason, allowEarlyStart = false }, auth) {
+    async assistedStartJob({ bookingId, startMeter, notes, reason }, auth) {
       const actorRoles = typeof auth === 'object' ? auth.roles || [] : [];
       if (!isSupervisorRole(actorRoles)) {
         throw new ForbiddenError(
@@ -639,7 +628,6 @@ export function createJobsService({ db, billingService = null }) {
             actorUserId: auth.userId,
             executionMode: 'ASSISTED_BY_DESK',
             reason,
-            allowEarlyStart,
           }),
         db
       );

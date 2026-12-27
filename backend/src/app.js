@@ -174,7 +174,7 @@ export function createApp({ db = getPool(), env = getEnv(), logger = defaultLogg
   const billingService = createBillingService({ db, env });
   const jobsService = createJobsService({ db, billingService });
   app.use('/api/jobs', createJobsRouter({ jobsService, authenticate }));
-  app.use('/api/billing', createBillingRouter({ billingService, authenticate }));
+  app.use('/api/billing', createBillingRouter({ billingService, authenticate, db, env }));
   app.use('/api/billing', createBillingExtensionsRouter({ db, authenticate }));
 
   const fuelService = createFuelService({ db });

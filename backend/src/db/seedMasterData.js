@@ -217,7 +217,7 @@ export async function seedMasterData(pool, { totalFarmersTarget = 1200, linkedDe
       const nameIdx = offlineIdx - 1;
       const first = FIRST_NAMES[nameIdx % FIRST_NAMES.length];
       const last = LAST_NAMES[Math.floor(nameIdx / FIRST_NAMES.length) % LAST_NAMES.length];
-      const fullName = isSharedFamily ? `${first} ${last} (Family)` : `${first} ${last}`;
+      const fullName = `${first} ${last}`;
       const phoneOwnerNote = isSharedFamily
         ? `Shared family phone with ${allFarmerRows[offlineIdx - 1].full_name} (demo)`
         : null;

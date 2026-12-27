@@ -20,6 +20,27 @@ import StatusBadge from '@/components/ui/StatusBadge';
 import FormDrawer from '@/components/ui/FormDrawer';
 import NoticeBanner from '@/components/ui/NoticeBanner';
 import { listInvoicesRequest, listPaymentsRequest, recordPaymentRequest } from './opsApi';
+import { apiRequest } from '@/lib/apiClient';
+
+async function openTestCheckout(invoiceId) {
+  if (!window.Razorpay) {
+    await new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+      script.onload = resolve;
+      script.onerror = () => reject(new Error('Could not load Razorpay. Check your connection.'));
+      document.head.appendChild(script);
+    });
+  }
+  const order = await apiRequest('/api/billing/invoices/' + invoiceId + '/razorpay/order', { method: 'POST', body: {} });
+  return new Promise(resolve => {
+    const checkout = new window.Razorpay({
+      ...order, name: 'Dharti Agri Rentals · TEST', theme: { color: '#245943' },
+      handler: resolve, modal: { ondismiss: () => resolve(null) },
+    });
+    checkout.open();
+  });
+}
 
 function getPaymentKindLabel(kind, isHi) {
   if (kind === 'DEPOSIT_RECEIVED') return isHi ? 'जमा प्राप्त' : 'Deposit Received';
@@ -43,6 +64,28 @@ export default function BillingPage() {
   const [notes, setNotes] = useState('');
   const [payError, setPayError] = useState('');
   const [lastReceipt, setLastReceipt] = useState(null);
+  const [pendingProof, setPendingProof] = useState(null);
+  const gateway = useQuery({
+    queryKey: ['razorpay', 'status'],
+    enabled: !isDesk && hasRole('FARMER'),
+    queryFn: ({ signal }) => apiRequest('/api/billing/razorpay/status', { signal }),
+    retry: false,
+  });
+  const online = useMutation({
+    mutationFn: async id => {
+      const proof = pendingProof?.proof || await openTestCheckout(id);
+      if (!proof) return null;
+      setPendingProof({ id, proof });
+      return apiRequest('/api/billing/invoices/' + id + '/razorpay/verify', { method: 'POST', body: proof });
+    },
+    onSuccess: result => {
+      if (!result) return;
+      setPendingProof(null);
+      setLastReceipt(result.payment);
+      queryClient.invalidateQueries({ queryKey: ['billing'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+    },
+  });
 
   const invoicesQuery = useQuery({
     queryKey: ['billing', 'invoices'],
@@ -172,6 +215,13 @@ export default function BillingPage() {
             <Eye className="h-3.5 w-3.5 text-brand-700" aria-hidden="true" />
             {isHi ? 'देखें' : 'View'}
           </Link>
+          {!isDesk && gateway.data?.enabled && Number(i.balanceDue) >= 1 && i.status === 'ISSUED' && (
+            <button type="button" disabled={online.isPending || Boolean(pendingProof)}
+              onClick={() => online.mutate(i.id)}
+              className="rounded-lg bg-brand-800 px-3 py-2 text-sm font-semibold text-white disabled:opacity-60">
+              {online.isPending && online.variables === i.id ? '…' : isHi ? 'भुगतान करें (टेस्ट)' : 'Pay now · Test'}
+            </button>
+          )}
           {Number(i.balanceDue) > 0 && canPay && i.status === 'ISSUED' && (
             <button
               type="button"
@@ -330,7 +380,15 @@ export default function BillingPage() {
         />
       )}
 
-      {!isDesk && (
+      {!isDesk && gateway.data?.enabled && (
+        <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
+          <strong>Razorpay · Test mode</strong>
+          <p>{isHi ? 'असली पैसे नहीं कटेंगे। टेस्ट भुगतान से इस बिल का बकाया बदल जाएगा।' : 'No real money moves. A successful test payment updates this invoice balance.'}</p>
+          {online.isError && <p role="alert" className="mt-2 text-red-800">{online.error.message}</p>}
+          {pendingProof && !online.isPending && <button className="mt-2 font-semibold underline" onClick={() => online.mutate(pendingProof.id)}>Retry verification</button>}
+        </div>
+      )}
+      {!isDesk && !gateway.data?.enabled && (
         <div className="rounded-2xl border border-brand-200 bg-brand-50/70 p-4 text-xs leading-relaxed text-brand-900">
           <p className="font-semibold text-brand-900">
             {isHi ? 'भुगतान कैसे करें (ऑफ़लाइन प्रक्रिया)' : 'How to Pay (Offline Workflow)'}

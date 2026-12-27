@@ -9,9 +9,12 @@ import {
   recordPaymentSchema,
 } from './billing.schemas.js';
 
-export function createBillingRouter({ billingService, authenticate }) {
+import { mountRazorpay } from './razorpay.js';
+
+export function createBillingRouter({ billingService, authenticate, db, env }) {
   const router = Router();
   router.use(authenticate, requirePasswordChanged);
+  mountRazorpay(router, { billingService, db, env });
 
   router.get('/invoices', requireAnyRole('OWNER', 'MANAGER', 'STAFF', 'FARMER'), async (req, res) => {
     res.status(200).json(await billingService.listInvoices(req.auth));

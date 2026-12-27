@@ -98,7 +98,7 @@ describe('Comprehensive Master QA Suite — Regression, Security, Concurrency, D
     }
 
     await db.query(`
-      DROP TABLE IF EXISTS notifications, farmer_follow_ups, subsidy_claims, refund_requests, invoice_credit_notes, operator_wage_entries, tool_rentals, maintenance_parts_used, spare_part_movements, maintenance_tickets, spare_parts, fuel_stock_movements, fuel_logs, fuel_purchases, fuel_tanks, fuel_suppliers, payments, invoice_lines, invoices, hour_meter_readings, jobs, operator_assignments, equipment_assignments, schedule_slots, booking_status_history, bookings, booking_groups, operator_unavailability, operator_wage_rates, operator_skills, operators, rental_rates, service_requirements, rental_services, equipment, equipment_categories, master_data_audit_logs, fields, farmers, villages, auth_audit_logs, auth_sessions, role_permissions, permissions, user_roles, roles, users, schema_migrations CASCADE;
+      DROP TABLE IF EXISTS razorpay_test_orders, notifications, farmer_follow_ups, subsidy_claims, refund_requests, invoice_credit_notes, operator_wage_entries, tool_rentals, maintenance_parts_used, spare_part_movements, maintenance_tickets, spare_parts, fuel_stock_movements, fuel_logs, fuel_purchases, fuel_tanks, fuel_suppliers, payments, invoice_lines, invoices, hour_meter_readings, jobs, operator_assignments, equipment_assignments, schedule_slots, booking_status_history, bookings, booking_groups, operator_unavailability, operator_wage_rates, operator_skills, operators, rental_rates, service_requirements, rental_services, equipment, equipment_categories, master_data_audit_logs, fields, farmers, villages, auth_audit_logs, auth_sessions, role_permissions, permissions, user_roles, roles, users, schema_migrations CASCADE;
       DROP FUNCTION IF EXISTS set_updated_at(), prevent_row_modification(), prevent_referenced_rate_mutation(), prevent_referenced_service_unit_mutation() CASCADE;
       DROP SEQUENCE IF EXISTS invoice_no_seq, fuel_purchase_no_seq, fuel_log_no_seq, maintenance_ticket_no_seq, tool_rental_no_seq, wage_entry_no_seq, credit_note_no_seq, refund_request_no_seq, subsidy_claim_no_seq, follow_up_no_seq CASCADE;
     `);
@@ -374,6 +374,12 @@ describe('Comprehensive Master QA Suite — Regression, Security, Concurrency, D
     const part = (await request(app).post('/api/maintenance/parts').set('Authorization', `Bearer ${manager.token}`).send({ partCode: 'RACE-BLT-01', name: 'Fan Belt', unit: 'PCS' })).body.part;
     await request(app).post(`/api/maintenance/parts/${part.id}/movements`).set('Authorization', `Bearer ${manager.token}`).send({ movementType: 'PURCHASE_IN', qty: '5', unitCost: '150' });
     const t = (await request(app).post('/api/maintenance/tickets').set('Authorization', `Bearer ${manager.token}`).send({ equipmentId: String(tractor2.id), ticketType: 'PREVENTIVE', title: 'Belt check' })).body.ticket;
+
+    await request(app).post(`/api/maintenance/tickets/${t.id}/assign`)
+      .set('Authorization', `Bearer ${manager.token}`)
+      .send({ mechanicUserId: mechanic.user.id }).expect(200);
+    await request(app).post(`/api/maintenance/tickets/${t.id}/start`)
+      .set('Authorization', `Bearer ${mechanic.token}`).expect(200);
 
     const [s1, s2] = await Promise.all([
       request(app).post(`/api/maintenance/tickets/${t.id}/parts`).set('Authorization', `Bearer ${manager.token}`).send({ partId: part.id, qty: '4' }),

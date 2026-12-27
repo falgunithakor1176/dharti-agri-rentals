@@ -356,7 +356,7 @@ export default function AppShell() {
   const renderSidebar = (isMobile = false) => {
     const isNarrow = !isMobile && collapsed;
     return (
-      <div className="flex h-full flex-col bg-brand-900 text-white">
+      <div className="flex h-full flex-col bg-[#163526] text-white">
         <div
           className={`flex h-14 shrink-0 items-center border-b border-white/10 ${
             isNarrow ? 'justify-center px-2' : 'justify-between px-4'

@@ -20,7 +20,6 @@ export const assistedStartJobSchema = startJobSchema.extend({
     .trim()
     .min(3, 'Reason must be at least 3 characters.')
     .max(300),
-  allowEarlyStart: z.boolean().default(false),
 });
 
 // Completion records field measurements ONLY; independent farmer confirmation is a separate step.

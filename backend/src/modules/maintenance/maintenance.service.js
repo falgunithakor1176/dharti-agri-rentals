@@ -418,7 +418,8 @@ export function createMaintenanceService({ db }) {
         if (isMechanicOnly(auth.roles) && String(t.assigned_mechanic_user_id) !== String(auth.userId)) {
           throw new ForbiddenError('Ticket is not assigned to you.', 'TICKET_ACCESS_DENIED');
         }
-        if (!['REPORTED', 'ASSIGNED'].includes(t.status)) {
+        if (!t.assigned_mechanic_user_id) throw new ConflictError('Assign a mechanic first.', 'MECHANIC_REQUIRED');
+        if (t.status !== 'ASSIGNED') {
           throw new ConflictError(`Cannot start ticket in status ${t.status}.`, 'INVALID_STATUS');
         }
         await client.query(`UPDATE maintenance_tickets SET status = 'IN_PROGRESS', started_at = COALESCE(started_at, now()) WHERE id = $1`, [ticketId]);
@@ -437,7 +438,8 @@ export function createMaintenanceService({ db }) {
         if (mechOnly && String(t.assigned_mechanic_user_id) !== String(auth.userId)) {
           throw new ForbiddenError('Ticket is not assigned to you.', 'TICKET_ACCESS_DENIED');
         }
-        if (!['ASSIGNED', 'IN_PROGRESS'].includes(t.status)) {
+        if (!t.assigned_mechanic_user_id) throw new ConflictError('Assign a mechanic first.', 'MECHANIC_REQUIRED');
+        if (t.status !== 'IN_PROGRESS') {
           throw new ConflictError(`Cannot mark ticket ready from status ${t.status}.`, 'INVALID_STATUS');
         }
 
@@ -736,8 +738,8 @@ export function createMaintenanceService({ db }) {
         if (isMechanicOnly(auth.roles) && String(tRows[0].assigned_mechanic_user_id) !== String(auth.userId)) {
           throw new ForbiddenError('Ticket is not assigned to you.', 'TICKET_ACCESS_DENIED');
         }
-        if (['CLOSED', 'CANCELLED'].includes(tRows[0].status)) {
-          throw new ConflictError('Cannot consume parts on a closed or cancelled ticket.', 'INVALID_STATUS');
+        if (!tRows[0].assigned_mechanic_user_id || tRows[0].status !== 'IN_PROGRESS') {
+          throw new ConflictError('Assign a mechanic and start repairs before adding parts.', 'INVALID_STATUS');
         }
 
         const { rows: pRows } = await client.query(`SELECT * FROM spare_parts WHERE id = $1 FOR UPDATE`, [data.partId]);

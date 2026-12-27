@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import ScheduleChart from './ScheduleChart';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertCircle,
@@ -11,6 +12,7 @@ import {
   Play,
   Plus,
   Search,
+  Tractor,
   X,
   XCircle,
 } from 'lucide-react';
@@ -140,14 +142,20 @@ export default function BookingsPage() {
   const [startMeter, setStartMeter] = useState('');
   const [startReason, setStartReason] = useState('');
   const [confirmOnBehalf, setConfirmOnBehalf] = useState(false);
-  const [allowEarlyStart, setAllowEarlyStart] = useState(false);
   const [startError, setStartError] = useState('');
+  const startSlot = startTarget?.activeSlot;
+  const operatorName = startSlot?.operator?.fullName || 'the assigned operator';
+  const meteredTool = startSlot?.equipment?.find(e => e.tracksHours);
+  const startHint = !isAssistedStart ? ''
+    : startReason.trim().length < 3 ? 'Enter a reason of at least 3 characters.'
+    : !confirmOnBehalf ? 'Confirm you’re acting on behalf of the operator.' : '';
 
   const bookingsQuery = useQuery({
     queryKey: ['bookings', 'list', { search: debouncedSearch, status: statusFilter, page, limit }],
     queryFn: ({ signal }) => listBookingsRequest({ search: debouncedSearch, status: statusFilter, page, limit }, { signal }),
     enabled: isDesk,
     placeholderData: (prev) => prev,
+    refetchInterval: tab === 'calendar' ? 60000 : false,
   });
 
   const myBookingsQuery = useQuery({
@@ -198,13 +206,29 @@ export default function BookingsPage() {
           serviceId: schedTarget.serviceId,
           startAt: istDateTimeInputToIso(slotStart),
           endAt: istDateTimeInputToIso(slotEnd),
-          travelBufferMins: Number(bufferMins) || 30,
+          travelBufferMins: Number(bufferMins || 0),
           excludeSlotId: isReschedule ? schedTarget?.activeSlot?.id || null : null,
         },
         { signal }
       ),
     enabled: availEnabled,
   });
+  const chosen = (availQuery.data?.equipment || []).filter(eq => eq.available && selectedEqIds.includes(eq.id));
+  const chosenOperator = availQuery.data?.operators?.find(op => op.id === selectedOpId && op.available);
+  function scheduleHint() {
+    if (!availEnabled) return 'Choose a start time and a later end time.';
+    if (availQuery.isError) return availQuery.error.message;
+    if (!availQuery.data || availQuery.isFetching) return 'Checking availability...';
+    for (const req of availQuery.data.requirements) {
+      const count = chosen.filter(eq => eq.categoryId === req.categoryId).length;
+      if (count !== Number(req.quantity)) return `Select ${req.quantity} x ${req.categoryName} (${count} selected).`;
+    }
+    if (!chosen.length) return 'Select available equipment.';
+    if (schedTarget?.needsOperator && !chosenOperator) return 'Select an available operator.';
+    if (allowPast && schedReason.trim().length < 3) return 'Enter a historical entry reason (at least 3 characters).';
+    return '';
+  }
+  const slotHint = schedTarget ? scheduleHint() : '';
 
   const invalidateAll = () => {
     queryClient.invalidateQueries({ queryKey: ['bookings'] });
@@ -238,9 +262,9 @@ export default function BookingsPage() {
       const payload = {
         startAt: istDateTimeInputToIso(slotStart),
         endAt: istDateTimeInputToIso(slotEnd),
-        travelBufferMins: Number(bufferMins) || 30,
-        equipmentIds: selectedEqIds,
-        operatorId: selectedOpId || null,
+        travelBufferMins: Number(bufferMins || 0),
+        equipmentIds: chosen.map(eq => eq.id),
+        operatorId: chosenOperator?.id || null,
         reason: schedReason.trim() || null,
         allowPast,
       };
@@ -253,7 +277,7 @@ export default function BookingsPage() {
       setSchedError('');
       invalidateAll();
     },
-    onError: (err) => setSchedError(err.message || 'Could not allocate resources.'),
+    onError: (err) => setSchedError(err.details?.[0]?.message || err.message || 'Could not allocate resources.'),
   });
 
   const overrideMutation = useMutation({
@@ -289,7 +313,6 @@ export default function BookingsPage() {
             startMeter: startMeter.trim() || null,
             confirmOnBehalf,
             reason: startReason.trim(),
-            allowEarlyStart,
           })
         : startJobRequest({
             bookingId: startTarget.id,
@@ -301,12 +324,14 @@ export default function BookingsPage() {
       setStartMeter('');
       setStartReason('');
       setConfirmOnBehalf(false);
-      setAllowEarlyStart(false);
       setStartError('');
       invalidateAll();
     },
     onError: (err) => setStartError(err.message || 'Could not start job.'),
   });
+  function closeStart() {
+    if (!startJobMutation.isPending) setStartTarget(null);
+  }
 
   const rows = isDesk
     ? bookingsQuery.data?.bookings || []
@@ -325,8 +350,8 @@ export default function BookingsPage() {
     setSlotStart(b.activeSlot && reschedule ? toIstDateTimeInput(b.activeSlot.startAt) : t.start);
     setSlotEnd(b.activeSlot && reschedule ? toIstDateTimeInput(b.activeSlot.endAt) : t.end);
     setBufferMins(String(b.activeSlot?.travelBufferMins ?? 30));
-    setSelectedEqIds([]);
-    setSelectedOpId('');
+    setSelectedEqIds(reschedule ? b.activeSlot?.equipment?.map(eq => eq.id) || [] : []);
+    setSelectedOpId(reschedule ? b.activeSlot?.operator?.id || '' : '');
     setSchedReason('');
     setAllowPast(false);
     setSchedError('');
@@ -508,7 +533,6 @@ export default function BookingsPage() {
                 setStartMeter(metered?.currentHours ?? '');
                 setStartReason('');
                 setConfirmOnBehalf(false);
-                setAllowEarlyStart(false);
                 setStartError('');
                 setStartTarget(b);
               }}
@@ -527,7 +551,6 @@ export default function BookingsPage() {
                 setStartMeter(metered?.currentHours ?? '');
                 setStartReason('');
                 setConfirmOnBehalf(false);
-                setAllowEarlyStart(false);
                 setStartError('');
                 setStartTarget(b);
               }}
@@ -683,9 +706,11 @@ export default function BookingsPage() {
 
       {tab === 'calendar' && isDesk ? (
         <div className="space-y-3">
+          <ScheduleChart hi={isHi} />
+          <h3 className="pt-2 font-semibold">{isHi ? 'कतार के मौजूदा पेज के स्लॉट' : 'Slot details · current queue page'}</h3>
           {scheduledRows.length === 0 ? (
             <div className="rounded-2xl border border-border-subtle bg-surface-card p-10 text-center text-sm text-brand-900/60">
-              No scheduled slots yet. Allocate a PENDING booking from the queue to see it here.
+              No slots on this queue page.
             </div>
           ) : (
             <div className="grid gap-3 md:grid-cols-2">
@@ -1186,14 +1211,7 @@ export default function BookingsPage() {
         onClose={() => setSchedTarget(null)}
         size="xl"
       >
-        <div className="space-y-4">
-          {schedError && (
-            <div role="alert" className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800">
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>{schedError}</span>
-            </div>
-          )}
-
+        <div className="space-y-4" onChange={() => setSchedError('')}>
           <div className="grid gap-3 sm:grid-cols-3">
             <div>
               <label className="mb-1 block text-xs font-semibold uppercase text-brand-900/70">Start *</label>
@@ -1225,17 +1243,18 @@ export default function BookingsPage() {
                     </p>
                     <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
                       {candidates.map((eq) => {
-                        const checked = selectedEqIds.includes(eq.id);
+                        const checked = eq.available && selectedEqIds.includes(eq.id);
                         return (
                           <button
                             key={eq.id}
                             type="button"
-                            disabled={!eq.available}
-                            onClick={() =>
-                              setSelectedEqIds((prev) =>
-                                checked ? prev.filter((id) => id !== eq.id) : [...prev, eq.id]
-                              )
-                            }
+                            aria-pressed={checked}
+                            disabled={!eq.available || (!checked && req.quantity > 1 && chosen.filter(c => c.categoryId === req.categoryId).length >= req.quantity)}
+                            onClick={() => {
+                              setSchedError('');
+                              const keep = chosen.filter(c => c.id !== eq.id && (req.quantity > 1 || c.categoryId !== eq.categoryId)).map(c => c.id);
+                              setSelectedEqIds(checked ? keep : [...keep, eq.id]);
+                            }}
                             className={`rounded-xl border p-2.5 text-left text-xs transition ${
                               !eq.available
                                 ? 'cursor-not-allowed border-border-subtle bg-surface-muted/70 opacity-60'
@@ -1244,7 +1263,7 @@ export default function BookingsPage() {
                                   : 'border-border-subtle bg-white hover:bg-surface-muted/40'
                             }`}
                           >
-                            <p className="font-semibold text-brand-900">{eq.assetCode}</p>
+                            <p className="font-semibold text-brand-900">{eq.assetCode}{checked && <CheckCircle2 className="ml-2 inline" size={15} />}</p>
                             <p className="truncate text-[11px] text-brand-900/60">
                               {eq.available ? eq.brandModel || eq.name : eq.reason}
                             </p>
@@ -1262,7 +1281,7 @@ export default function BookingsPage() {
                     Compatible Operator *
                   </label>
                   <select
-                    value={selectedOpId}
+                    value={chosenOperator?.id || ''}
                     onChange={(e) => setSelectedOpId(e.target.value)}
                     className="h-11 w-full rounded-xl border border-border-subtle bg-white px-3 text-sm"
                   >
@@ -1291,30 +1310,29 @@ export default function BookingsPage() {
             <input
               type="text"
               placeholder={allowPast ? 'Mandatory reason for past/historical entry *' : isReschedule ? 'Reason (e.g. Rain delay)' : 'Schedule note (optional)'}
-              value={schedReason}
+              maxLength={300} value={schedReason}
               onChange={(e) => setSchedReason(e.target.value)}
               className="h-10 w-full rounded-xl border border-border-subtle bg-white px-3 text-sm"
             />
           </div>
 
-          <div className="flex justify-end gap-2 border-t border-border-subtle pt-4">
+          <div className="sticky -bottom-4 border-t border-border-subtle bg-white py-3">
+            {schedError && <p role="alert" className="mb-2 text-sm font-medium text-red-800">{schedError}</p>}
+            <p role="status" className="mb-2 text-xs font-medium text-brand-800">{slotHint || chosen.map(eq => eq.assetCode).join(' + ')}</p>
+            <div className="flex flex-wrap justify-end gap-2">
             <button type="button" onClick={() => setSchedTarget(null)} className="inline-flex min-h-11 items-center rounded-xl border border-border-subtle bg-white px-4 text-sm font-semibold">
               Cancel
             </button>
             <button
               type="button"
-              disabled={
-                selectedEqIds.length === 0 ||
-                (schedTarget?.needsOperator && !selectedOpId) ||
-                (allowPast && schedReason.trim().length < 3) ||
-                schedMutation.isPending
-              }
+              disabled={Boolean(slotHint) || schedMutation.isPending}
               onClick={() => schedMutation.mutate()}
               className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-brand-600 px-5 text-sm font-semibold text-white hover:bg-brand-700 disabled:opacity-60"
             >
               {schedMutation.isPending && <Loader2 className="h-4 w-4 animate-spin" />}
               {isReschedule ? 'Confirm Reschedule' : 'Confirm & Lock Slot'}
             </button>
+            </div>
           </div>
         </div>
       </FormDrawer>
@@ -1322,88 +1340,78 @@ export default function BookingsPage() {
       {/* Start Job Drawer (Normal Operator vs Assisted Supervisor) */}
       <FormDrawer
         open={Boolean(startTarget)}
-        title={
-          startTarget
-            ? `${isAssistedStart ? 'Assisted Start' : 'Start Job'} — ${startTarget.bookingNo}`
-            : ''
-        }
-        subtitle={
-          startTarget && isAssistedStart
-            ? `On behalf of: ${startTarget.activeSlot?.operator?.fullName || 'Assigned Operator'} (${startTarget.activeSlot?.operator?.hasLogin ? 'Linked login' : 'Offline operator'})`
-            : startTarget
-              ? `${startTarget.serviceName} · ${startTarget.farmerName}`
-              : ''
-        }
-        onClose={() => setStartTarget(null)}
+        title={isAssistedStart ? 'Assisted start' : 'Start field job'}
+        subtitle={startTarget?.bookingNo}
+        onClose={closeStart}
       >
-        <div className="space-y-4">
-          {startError && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-800">{startError}</div>}
+        <div className="space-y-4 text-sm text-brand-900">
+          <section className="rounded-xl border border-emerald-900/10 bg-emerald-50/60 p-3.5">
+            <div className="flex items-center gap-3">
+              <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-brand-800 text-white"><Tractor size={21} /></span>
+              <div className="min-w-0">
+                <h3 className="font-semibold">{startTarget?.serviceName}</h3>
+                <p className="text-xs text-slate-600">{startTarget?.farmerName} · {startSlot?.equipment?.map(e => e.assetCode).join(' + ')}</p>
+              </div>
+            </div>
+            <p className="mt-3 flex items-center gap-2 border-t border-emerald-900/10 pt-3 text-xs font-medium">
+              <CalendarClock size={16} /> Scheduled for {formatDateTimeIST(startSlot?.startAt)} IST
+            </p>
+          </section>
 
-          {isAssistedStart && startTarget?.activeSlot?.operator?.hasLogin && (
-            <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
-              Note: <strong>{startTarget.activeSlot.operator.fullName}</strong> has a linked login account and can normally start this job from their own workspace. Only use Assisted Start when intervening on their behalf.
+          {isAssistedStart && (
+            <div>
+              <p className="font-semibold">Operator · {operatorName}</p>
+              <p className="mt-1 text-xs leading-5 text-slate-600">
+                {startSlot?.operator?.hasLogin
+                  ? 'This operator can sign in. Use assisted start only when you need to act on their behalf.'
+                  : 'This operator has no linked login. You can record the start on their behalf.'}
+              </p>
             </div>
           )}
 
-          <div>
-            <label className="mb-1 block text-xs font-semibold uppercase text-brand-900/70">Start Engine Meter Reading (if metered)</label>
-            <input type="text" inputMode="decimal" value={startMeter} onChange={(e) => setStartMeter(e.target.value)} placeholder="e.g. 420.00" className="h-11 w-full rounded-xl border border-border-subtle bg-white px-3 text-sm" />
-          </div>
-
-          {isAssistedStart && (
-            <>
-              <div>
-                <label className="mb-1 block text-xs font-semibold uppercase text-brand-900/70">Reason for Assisted Start *</label>
-                <input
-                  type="text"
-                  value={startReason}
-                  onChange={(e) => setStartReason(e.target.value)}
-                  placeholder="e.g. Operator phone dead / offline field entry"
-                  className="h-10 w-full rounded-xl border border-border-subtle bg-white px-3 text-sm"
-                />
-              </div>
-
-              <label className="flex cursor-pointer items-center gap-2.5 rounded-xl border border-border-subtle bg-surface-muted/40 p-3 text-xs font-medium text-brand-900">
-                <input
-                  type="checkbox"
-                  checked={allowEarlyStart}
-                  onChange={(e) => setAllowEarlyStart(e.target.checked)}
-                  className="h-4 w-4 rounded border-border-subtle text-brand-600"
-                />
-                <span>Allow early start override (if scheduled &gt; 60 min from now)</span>
-              </label>
-
-              <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50/70 p-3 text-xs font-medium text-amber-950">
-                <input
-                  type="checkbox"
-                  checked={confirmOnBehalf}
-                  onChange={(e) => setConfirmOnBehalf(e.target.checked)}
-                  className="mt-0.5 h-4 w-4 rounded border-amber-400 text-amber-700"
-                />
-                <span>
-                  I confirm I am starting this job on behalf of{' '}
-                  <strong>{startTarget?.activeSlot?.operator?.fullName || 'the assigned operator'}</strong>. My user account will be recorded separately in the audit log.
-                </span>
-              </label>
-            </>
+          {(!isAssistedStart || meteredTool) && (
+            <label className="block">
+              <span className="font-medium">Starting meter reading {meteredTool ? '· ' + meteredTool.assetCode : '(if metered)'}</span>
+              <span className="relative mt-1.5 block">
+                <input type="text" inputMode="decimal" value={startMeter} onChange={e => setStartMeter(e.target.value)}
+                  placeholder="e.g. 420.00" className="h-11 w-full rounded-lg border border-slate-300 pl-3 pr-16 tabular-nums focus:border-brand-700 focus:ring-2 focus:ring-brand-700/15" />
+                <span className="absolute inset-y-0 right-3 flex items-center text-xs text-slate-500">hours</span>
+              </span>
+            </label>
           )}
 
-          <div className="flex justify-end gap-2 border-t border-border-subtle pt-4">
-            <button type="button" onClick={() => setStartTarget(null)} className="inline-flex min-h-10 items-center rounded-xl border border-border-subtle bg-white px-4 text-sm font-semibold">Cancel</button>
-            <button
-              type="button"
-              disabled={
-                startJobMutation.isPending ||
-                (isAssistedStart && (!confirmOnBehalf || startReason.trim().length < 3))
-              }
-              onClick={() => startJobMutation.mutate()}
-              className={`inline-flex min-h-10 items-center gap-1.5 rounded-xl px-4 text-sm font-semibold text-white disabled:opacity-60 ${
-                isAssistedStart ? 'bg-amber-700 hover:bg-amber-800' : 'bg-brand-600 hover:bg-brand-700'
-              }`}
-            >
-              {startJobMutation.isPending && <Loader2 className="h-4 w-4 animate-spin" />}
-              {isAssistedStart ? 'Start on Behalf of Operator' : 'Start Field Job'}
-            </button>
+          {isAssistedStart && <>
+            <label className="block">
+              <span className="flex items-center justify-between gap-2 font-medium">
+                Reason for assisted start
+                <span className="text-xs font-normal text-slate-500">{startReason.length}/300</span>
+              </span>
+              <textarea required maxLength={300} rows={2} value={startReason} onChange={e => setStartReason(e.target.value)}
+                placeholder="Why can't the operator start this job?"
+                className="mt-1.5 block w-full resize-y rounded-lg border border-slate-300 p-3 focus:border-brand-700 focus:ring-2 focus:ring-brand-700/15" />
+            </label>
+
+            <label className="flex cursor-pointer items-start gap-3 px-1">
+              <input type="checkbox" checked={confirmOnBehalf} onChange={e => setConfirmOnBehalf(e.target.checked)} className="mt-0.5 size-4 shrink-0 accent-brand-700" />
+              <span>I’m starting this job for <strong>{operatorName}</strong>.
+                <span className="mt-1 block text-xs text-slate-600">The audit log will record my account and reason.</span>
+              </span>
+            </label>
+          </>}
+
+          {startError && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-800">{startError}</div>}
+          <div className="sticky -bottom-4 border-t border-border-subtle bg-white py-3">
+            {startHint && <p role="status" className="mb-2 text-xs text-slate-600">{startHint}</p>}
+            <div className="flex gap-3">
+              <button type="button" disabled={startJobMutation.isPending} onClick={closeStart}
+                className="min-h-11 rounded-xl border border-border-subtle px-4 font-semibold hover:bg-slate-50">Cancel</button>
+              <button type="button" disabled={startJobMutation.isPending || Boolean(startHint)}
+                onClick={() => startJobMutation.mutate()}
+                className="inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-xl bg-brand-800 px-3 font-semibold text-white hover:bg-brand-700 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-600">
+                {startJobMutation.isPending ? <Loader2 size={16} className="animate-spin" /> : <Play size={16} />}
+                {isAssistedStart ? 'Start for operator' : 'Start field job'}
+              </button>
+            </div>
           </div>
         </div>
       </FormDrawer>

@@ -118,7 +118,7 @@ Legend: `✅` Allowed · `🔒` Scoped to **own/assigned** record (backend objec
 | **6. Scheduling** | Schedule / Reschedule (future/current) | `schedule:manage` | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | GiST locks; blocks `>15m` past |
 | **6. Scheduling** | Historical/past slot backfill | `schedule:manage` | 🟡 | 🟡 | ❌ | ❌ | ❌ | ❌ | `allowPast: true` + mandatory reason |
 | **7. Jobs** | View jobs | `jobs:read` | ✅ | ✅ | ✅ | 🔒 assigned | ❌ | ⏳ 🔒 own | P0 IDOR fix enforced inside DB queries |
-| **7. Jobs** | Normal Start / Complete assigned job | `jobs:execute` | ❌† | ❌† | ❌ | 🔒 assigned | ❌ | ❌ | †Supervisors get `403 USE_ASSISTED_EXECUTION`; `60m` early-start guard |
+| **7. Jobs** | Normal Start / Complete assigned job | `jobs:execute` | ❌† | ❌† | ❌ | 🔒 assigned | ❌ | ❌ | †Supervisors get `403 USE_ASSISTED_EXECUTION`; no start-time restriction |
 | **7. Jobs** | Assisted Start / Complete on behalf | *(role guard)* | 🟡 | 🟡 | ❌ | ❌ | ❌ | ❌ | `confirmOnBehalf: true` + mandatory reason; records actor ≠ operator |
 | **7. Jobs** | Review / adjust disputed job | `jobs:adjust` | ⏳ ✅ | ⏳ ✅ | ❌ | ❌ | ❌ | ❌ | Mandatory reason + before/after audit |
 | **7. Jobs** | Farmer confirm / dispute completed work | *(planned)* | — | 🟡 investigate | 🟡 assisted offline | — | — | ⏳ 🔒 own | **Decision 2:** Separate confirmation state; never auto-confirm |
@@ -164,7 +164,7 @@ Only display **real DB data** and **implemented features**. Planned widgets rema
 | `equipment.status` | `IN_SERVICE`, `OUT_OF_SERVICE`, `RETIRED` | `IN_SERVICE ↔ OUT_OF_SERVICE` (`OWNER`/`MANAGER` + reason; `409` if assigned); `RETIRED` & `/restore` (`OWNER` only + reason); `is_active` strictly separate |
 | `bookings.status` | `PENDING → SCHEDULED → IN_PROGRESS → COMPLETED` / `CANCELLED` | `CANCELLED` allowed from `PENDING`/`SCHEDULED` only; releases slots/assignments atomically |
 | `schedule_slots.status` | `ACTIVE → COMPLETED \| RESCHEDULED \| CANCELLED` | `RESCHEDULED` links `replaces_slot_id`; `is_historical_entry` flags past backfills |
-| `jobs.status` | `IN_PROGRESS → COMPLETED` *(no delete)* | Normal: assigned `OPERATOR` only. Assisted: `OWNER`/`MANAGER` + `confirmOnBehalf + reason`. Early start `>60m` blocked unless override; late start always allowed |
+| `jobs.status` | `IN_PROGRESS → COMPLETED` *(no delete)* | Normal: assigned `OPERATOR` only. Assisted: `OWNER`/`MANAGER` + `confirmOnBehalf + reason`. Early and late starts allowed |
 | `bookings.cancel_request_status` | `NONE`, `PENDING`, `APPROVED`, `REJECTED` | `STAFF` / owning `FARMER` request cancellation; `booking.status` stays intact until `OWNER`/`MANAGER` approves. `PENDING` blocks `startJob`, `assistedStartJob`, and `rescheduleBooking` (`409 CANCELLATION_PENDING`) |
 | `jobs.confirmation_status` | `PENDING`, `LEGACY_UNVERIFIED`, `CONFIRMED_BY_FARMER`, `CONFIRMED_ASSISTED`, `DISPUTED` | Strictly separate from operational `jobs.status`. Completion always leaves `PENDING`. `review-adjust` resets `DISPUTED` → `PENDING` (never silently confirms) |
 | `jobs.billing_status` | `NOT_READY`, `PENDING_REVIEW`, `INVOICED` | Auto-issues on confirmation via `createInvoiceFromJobOnClient()` + `SAVEPOINT auto_invoice_sp` for recoverable business errors only |

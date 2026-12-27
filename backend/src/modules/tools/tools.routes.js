@@ -14,7 +14,7 @@ const createRentalSchema = z.object({
   equipmentId: z.string().regex(/^\d+$/, 'Select a tool.'),
   serviceId: z.string().regex(/^\d+$/, 'Select a tool rental service.'),
   qty: z.coerce.number().int().min(1).max(50).default(1),
-  expectedReturnAt: z.string().refine((v) => !Number.isNaN(Date.parse(v)), 'Invalid return timestamp.'),
+  expectedReturnAt: z.string().refine(v => Date.parse(v) > Date.now(), 'Choose a future return date and time.'),
   conditionOut: z.preprocess(emptyToNull, z.string().trim().max(400).nullable().optional()),
   collectDeposit: z.boolean().default(false),
   depositMethod: z.enum(['CASH', 'UPI']).default('CASH'),
@@ -23,6 +23,10 @@ const createRentalSchema = z.object({
   notes: z.preprocess(emptyToNull, z.string().trim().max(400).nullable().optional()),
   idempotencyKey: z.string().uuid().optional(),
 });
+
+const checkoutSchema = createRentalSchema.pick({
+  conditionOut: true, collectDeposit: true, depositMethod: true, depositRef: true,
+}).extend({ expectedReturnAt: createRentalSchema.shape.expectedReturnAt.optional() });
 
 const returnRentalSchema = z.object({
   returnQty: z.coerce.number().int().min(1).max(50),
@@ -295,12 +299,30 @@ export function createToolsService({ db }) {
       }, db);
     },
 
-    async checkoutPending(rentalId, { conditionOut, collectDeposit = false }, auth) {
+    async declinePending(rentalId, reason, auth) {
+      return withTransaction(async client => {
+        const result = await client.query(
+          `UPDATE tool_rentals SET status = 'CANCELLED', notes = concat_ws(E'\\n', notes, $2::text)
+           WHERE id = $1 AND status = 'REQUESTED'`, [rentalId, reason]
+        );
+        if (!result.rowCount) throw new ConflictError('Request is no longer pending.', 'INVALID_STATUS');
+        await recordMasterDataAudit(client, { entityType: 'TOOL_RENTAL', entityId: rentalId, action: 'TOOL_CANCELLED', actorUserId: auth.userId, reason });
+        return { status: 'CANCELLED' };
+      }, db);
+    },
+
+    async checkoutPending(rentalId, { conditionOut, collectDeposit = false, expectedReturnAt, depositMethod = 'CASH', depositRef }, auth) {
       return withTransaction(async (client) => {
         const { rows: curRows } = await client.query(`SELECT * FROM tool_rentals WHERE id = $1 FOR UPDATE`, [rentalId]);
         if (curRows.length === 0) throw new NotFoundError('Tool rental not found.', 'RENTAL_NOT_FOUND');
         const cur = curRows[0];
         if (cur.status !== 'REQUESTED') throw new ConflictError('Only REQUESTED rentals can be checked out.', 'INVALID_STATUS');
+        const due = expectedReturnAt ?? cur.expected_return_at;
+        if (!(new Date(due).getTime() > Date.now())) throw new BadRequestError('Choose a future return date and time.');
+        const equipment = await client.query(
+          `SELECT id FROM equipment WHERE id = $1 AND is_active AND status = 'IN_SERVICE' FOR UPDATE`, [cur.equipment_id]
+        );
+        if (!equipment.rowCount) throw new ConflictError('Tool unavailable.', 'TOOL_UNAVAILABLE');
 
         const { rows: active } = await client.query(
           `SELECT id FROM tool_rentals WHERE equipment_id = $1 AND id <> $2 AND status IN ('CHECKED_OUT', 'PARTIALLY_RETURNED') LIMIT 1`,
@@ -314,10 +336,19 @@ export function createToolsService({ db }) {
                   checked_out_at = now(),
                   condition_out = COALESCE($2, condition_out),
                   deposit_collected = CASE WHEN $3 THEN deposit_snapshot ELSE deposit_collected END,
+                  expected_return_at = $5,
                   checked_out_by = $4
             WHERE id = $1`,
-          [rentalId, conditionOut ?? null, Boolean(collectDeposit), auth.userId]
+          [rentalId, conditionOut ?? null, collectDeposit, auth.userId, due]
         );
+        if (collectDeposit && Number(cur.deposit_snapshot) > 0) {
+          await client.query(
+            `INSERT INTO payments (receipt_no, farmer_id, tool_rental_id, payment_kind, method, amount, reference_no, notes, received_by)
+             VALUES ($1, $2, $3, 'DEPOSIT_RECEIVED', $4, $5, $6, $7, $8)`,
+            [await generateReceiptNo(client), cur.farmer_id, rentalId, depositMethod, cur.deposit_snapshot,
+              depositRef ?? null, `Refundable deposit for tool rental ${cur.rental_no}`, auth.userId]
+          );
+        }
         await recordMasterDataAudit(client, { entityType: 'TOOL_RENTAL', entityId: rentalId, action: 'TOOL_CHECKED_OUT', actorUserId: auth.userId });
         const { rows: full } = await client.query(`${SELECT_RENTAL} WHERE tr.id = $1`, [rentalId]);
         return { rental: toDto(full[0]) };
@@ -492,8 +523,11 @@ export function createToolsRouter({ toolsService, authenticate }) {
     const result = await toolsService.checkoutOrRequest(req.validatedBody, req.auth);
     res.status(result.idempotentReplay ? 200 : 201).json(result);
   });
-  router.post('/:id/checkout', requirePermission('tools:checkout'), validate({ params: idParamSchema }), async (req, res) => {
-    res.status(200).json(await toolsService.checkoutPending(req.validatedParams.id, req.body || {}, req.auth));
+  router.post('/:id/decline', requirePermission('tools:checkout'), validate({ params: idParamSchema, body: z.object({ reason: z.string().trim().min(1).max(300) }) }), async (req, res) => {
+    res.json(await toolsService.declinePending(req.validatedParams.id, req.validatedBody.reason, req.auth));
+  });
+  router.post('/:id/checkout', requirePermission('tools:checkout'), validate({ params: idParamSchema, body: checkoutSchema }), async (req, res) => {
+    res.status(200).json(await toolsService.checkoutPending(req.validatedParams.id, req.validatedBody, req.auth));
   });
   router.post('/:id/return', requirePermission('tools:checkin'), validate({ params: idParamSchema, body: returnRentalSchema }), async (req, res) => {
     res.status(200).json(await toolsService.returnTool(req.validatedParams.id, req.validatedBody, req.auth));
