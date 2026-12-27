@@ -19,13 +19,14 @@ export function getOperatorAssignmentsRequest({ signal } = {}) {
   return apiRequest('/api/bookings/operator-assignments', { signal });
 }
 
-export function getAvailabilityRequest({ serviceId, startAt, endAt, travelBufferMins = 30 }, { signal } = {}) {
+export function getAvailabilityRequest({ serviceId, startAt, endAt, travelBufferMins = 30, excludeSlotId = null }, { signal } = {}) {
   const p = new URLSearchParams({
     serviceId: String(serviceId),
     startAt,
     endAt,
     travelBufferMins: String(travelBufferMins),
   });
+  if (excludeSlotId) p.set('excludeSlotId', String(excludeSlotId));
   return apiRequest(`/api/bookings/availability?${p.toString()}`, { signal });
 }
 

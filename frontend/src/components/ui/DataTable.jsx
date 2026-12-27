@@ -33,25 +33,25 @@ export default function DataTable({
   }
 
   return (
-    <div className="overflow-x-auto">
-      <table className={`w-full ${minWidthClass} divide-y divide-border-subtle text-left text-sm`}>
-        <thead className="bg-surface-muted/70 text-xs uppercase tracking-wide text-brand-900/70">
+    <div className="overflow-x-auto bg-white">
+      <table className={`w-full ${minWidthClass} divide-y divide-border-subtle/90 text-left text-[13px]`}>
+        <thead className="bg-slate-50/80 text-[11.5px] font-medium text-brand-900/60">
           <tr>
             {columns.map((col) => (
               <th
                 key={col.key}
-                className={`px-5 py-3 font-semibold ${col.headerClassName || ''}`}
+                className={`px-4 py-2.5 font-medium ${col.headerClassName || ''}`}
               >
                 {col.header}
               </th>
             ))}
           </tr>
         </thead>
-        <tbody className="divide-y divide-border-subtle/70">
+        <tbody className="divide-y divide-border-subtle/60 bg-white">
           {rows.map((row) => (
-            <tr key={rowKey(row)} className="transition hover:bg-surface-muted/40">
+            <tr key={rowKey(row)} className="transition-colors hover:bg-slate-50/70">
               {columns.map((col) => (
-                <td key={col.key} className={`px-5 py-3.5 ${col.cellClassName || ''}`}>
+                <td key={col.key} className={`px-4 py-3 align-middle ${col.cellClassName || ''}`}>
                   {col.render(row)}
                 </td>
               ))}

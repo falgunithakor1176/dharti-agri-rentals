@@ -27,6 +27,9 @@ import { useDebouncedValue } from '@/features/masterData/useDebouncedValue';
 import { listFarmersRequest, listFieldsByFarmerRequest } from '@/features/masterData/masterDataApi';
 import { listServicesRequest } from '@/features/fleet/fleetApi';
 import { Link } from 'react-router-dom';
+import { useLanguage } from '@/i18n/LanguageContext';
+import { BookingStatusTimeline } from '@/features/farmerPortal/components/FarmerWidgets';
+import { formatDateTimeIST } from '@/lib/dateTime';
 import {
   assistedStartJobRequest,
   approveCancelBookingRequest,
@@ -45,6 +48,25 @@ import {
 } from './opsApi';
 import { getIstDateInput, istDateTimeInputToIso, toIstDateTimeInput } from '@/lib/dateTime';
 
+function formatPreferredDateIST(value, isHi) {
+  if (!value) return '—';
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return String(value);
+  return d.toLocaleDateString(isHi ? 'hi-IN' : 'en-IN', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    timeZone: 'Asia/Kolkata',
+  });
+}
+
+const SOURCE_LABEL = {
+  FARMER_PORTAL: 'Portal',
+  DESK: 'Desk',
+  PHONE: 'Phone',
+  WHATSAPP: 'WhatsApp',
+};
+
 const STATUS_BADGE = {
   PENDING: { tone: 'amber', label: 'In Queue' },
   SCHEDULED: { tone: 'blue', label: 'Scheduled' },
@@ -61,6 +83,9 @@ function defaultSlotTimes() {
 
 export default function BookingsPage() {
   const { hasPermission, hasRole } = useAuth();
+  const { lang } = useLanguage();
+  const isHi = lang === 'hi';
+  const [expandedTimelineId, setExpandedTimelineId] = useState(null);
   const isSupervisor = hasRole('OWNER') || hasRole('MANAGER');
   const isDesk = isSupervisor || hasRole('STAFF');
   const isFarmerOnly = hasRole('FARMER') && !isDesk;
@@ -140,6 +165,7 @@ export default function BookingsPage() {
   const servicesQuery = useQuery({
     queryKey: ['services', 'list'],
     queryFn: ({ signal }) => listServicesRequest({ signal }),
+    enabled: hasPermission('rates:read'),
     staleTime: 60_000,
   });
 
@@ -173,6 +199,7 @@ export default function BookingsPage() {
           startAt: istDateTimeInputToIso(slotStart),
           endAt: istDateTimeInputToIso(slotEnd),
           travelBufferMins: Number(bufferMins) || 30,
+          excludeSlotId: isReschedule ? schedTarget?.activeSlot?.id || null : null,
         },
         { signal }
       ),
@@ -308,17 +335,21 @@ export default function BookingsPage() {
   const columns = [
     {
       key: 'booking',
-      header: 'Booking / Queue',
+      header: 'Booking',
+      headerClassName: 'whitespace-nowrap px-4',
+      cellClassName: 'whitespace-nowrap px-4 align-middle',
       render: (b) => (
-        <div>
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="font-semibold text-brand-900">{b.bookingNo}</span>
+        <div className="space-y-0.5">
+          <div className="flex items-center gap-1.5">
+            <span className="font-mono text-[13px] font-semibold text-brand-900">{b.bookingNo}</span>
             {b.priorityOverrideRank > 0 && (
-              <StatusBadge tone="amber">Priority +{b.priorityOverrideRank}</StatusBadge>
+              <StatusBadge tone="amber">P+{b.priorityOverrideRank}</StatusBadge>
             )}
           </div>
-          <p className="text-xs text-brand-900/60">
-            {new Date(b.requestedAt).toLocaleString('en-IN', { dateStyle: 'short', timeStyle: 'short' })} · {b.source}
+          <p className="text-[11px] text-brand-900/55">
+            {new Date(b.requestedAt).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: 'numeric', minute: '2-digit' })}
+            <span className="mx-1">·</span>
+            <span className="font-medium text-brand-900/70">{SOURCE_LABEL[b.source] || b.source}</span>
           </p>
         </div>
       ),
@@ -326,12 +357,14 @@ export default function BookingsPage() {
     {
       key: 'farmer',
       header: 'Farmer / Field',
+      headerClassName: 'whitespace-nowrap px-4',
+      cellClassName: 'px-4 align-middle',
       render: (b) => (
-        <div>
-          <p className="font-semibold text-brand-900">{b.farmerName}</p>
-          <p className="text-xs text-brand-900/60">
+        <div className="min-w-[140px] max-w-[200px] space-y-0.5">
+          <p className="truncate text-[13px] font-semibold text-brand-900">{b.farmerName}</p>
+          <p className="truncate text-[11px] text-brand-900/60" title={`${b.villageName}${b.fieldName ? ` · ${b.fieldName}` : ''}`}>
             {b.villageName}
-            {b.fieldName ? ` · ${b.fieldName} (${b.fieldAreaAcres} ac)` : ''}
+            {b.fieldName ? ` · ${b.fieldName}` : ''}
           </p>
         </div>
       ),
@@ -339,10 +372,12 @@ export default function BookingsPage() {
     {
       key: 'service',
       header: 'Service / Rate',
+      headerClassName: 'whitespace-nowrap px-4',
+      cellClassName: 'whitespace-nowrap px-4 align-middle',
       render: (b) => (
-        <div>
-          <p className="font-medium text-brand-900">{b.serviceName}</p>
-          <p className="text-xs text-brand-700">
+        <div className="space-y-0.5">
+          <p className="text-[13px] font-semibold text-brand-900">{b.serviceName}</p>
+          <p className="text-[11px] font-medium text-brand-700">
             ₹{Number(b.rateSnapshot).toLocaleString('en-IN')}/{b.billingUnit.toLowerCase()}
           </p>
         </div>
@@ -351,64 +386,55 @@ export default function BookingsPage() {
     {
       key: 'schedule',
       header: 'Assigned Slot',
+      headerClassName: 'whitespace-nowrap px-4',
+      cellClassName: 'whitespace-nowrap px-4 align-middle',
       render: (b) =>
         b.activeSlot ? (
-          <div className="text-xs">
-            <p className="font-medium text-brand-900">
-              {new Date(b.activeSlot.startAt).toLocaleString('en-IN', { dateStyle: 'short', timeStyle: 'short' })}
-            </p>
-            <p className="text-brand-900/65">
-              {b.activeSlot.equipment.map((e) => e.assetCode).join(', ')}
+          <div className="space-y-1 text-[11px]">
+            <div className="flex items-center gap-1.5">
+              <p className="text-[12.5px] font-semibold text-brand-900">
+                {new Date(b.activeSlot.startAt).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: 'numeric', minute: '2-digit' })}
+              </p>
+              {b.activeSlot.isHistoricalEntry && (
+                <StatusBadge tone="slate">Hist.</StatusBadge>
+              )}
+            </div>
+            <div className="flex items-center gap-1.5 text-brand-900/65">
+              <span className="rounded bg-surface-muted px-1.5 py-0.5 font-mono text-[10px] font-semibold text-brand-900/80">
+                {b.activeSlot.equipment.map((e) => e.assetCode).join(' + ')}
+              </span>
               {b.activeSlot.operator ? (
-                <>
-                  {' '}· {b.activeSlot.operator.fullName}{' '}
-                  <span className="text-[10px] font-medium text-brand-900/50">
-                    ({b.activeSlot.operator.hasLogin ? 'Linked' : 'Offline'})
-                  </span>
-                </>
+                <span className="truncate max-w-[140px]" title={`${b.activeSlot.operator.fullName} (${b.activeSlot.operator.hasLogin ? 'Linked' : 'Offline'})`}>
+                  {b.activeSlot.operator.fullName}
+                </span>
               ) : null}
-            </p>
-            {b.activeSlot.isHistoricalEntry && (
-              <StatusBadge tone="slate">Historical</StatusBadge>
-            )}
+            </div>
           </div>
         ) : (
-          <span className="text-xs text-brand-900/50">Unscheduled</span>
+          <span className="inline-flex rounded-full bg-surface-muted px-2.5 py-0.5 text-[11px] font-medium text-brand-900/50">
+            Unscheduled
+          </span>
         ),
     },
     {
       key: 'status',
       header: 'Status',
+      headerClassName: 'whitespace-nowrap px-4',
+      cellClassName: 'whitespace-nowrap px-4 align-middle',
       render: (b) => {
         const badge = STATUS_BADGE[b.status] || STATUS_BADGE.PENDING;
         const job = b.activeSlot?.job;
         return (
-          <div className="space-y-1">
+          <div className="flex flex-wrap items-center gap-1.5">
             <StatusBadge tone={badge.tone}>{badge.label}</StatusBadge>
             {b.cancelRequestStatus === 'PENDING' && b.status !== 'CANCELLED' && (
-              <div>
-                <StatusBadge tone="amber">Cancel Requested</StatusBadge>
-                {b.cancelRequestReason && (
-                  <p className="max-w-[140px] truncate text-[10px] text-amber-800" title={b.cancelRequestReason}>
-                    {b.cancelRequestReason}
-                  </p>
-                )}
-              </div>
+              <StatusBadge tone="amber">Cancel Req</StatusBadge>
             )}
             {b.cancelRequestStatus === 'REJECTED' && b.status !== 'CANCELLED' && (
-              <StatusBadge tone="slate">Cancel Rejected</StatusBadge>
+              <StatusBadge tone="slate">Cancel Declined</StatusBadge>
             )}
-            {b.status === 'COMPLETED' && job && (
-              job.billingStatus === 'INVOICED' && job.invoice ? (
-                <Link
-                  to={`/billing/invoices/${job.invoice.id}`}
-                  className="inline-flex rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-800 ring-1 ring-emerald-200 hover:underline"
-                >
-                  {job.invoice.invoiceNo}
-                </Link>
-              ) : (
-                <StatusBadge tone="amber">Pending Review</StatusBadge>
-              )
+            {b.status === 'COMPLETED' && job && job.billingStatus !== 'INVOICED' && (
+              <StatusBadge tone="amber">Pending Review</StatusBadge>
             )}
           </div>
         );
@@ -417,10 +443,39 @@ export default function BookingsPage() {
     {
       key: 'actions',
       header: 'Actions',
-      headerClassName: 'text-right',
-      cellClassName: 'text-right',
-      render: (b) => (
-        <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+      headerClassName: 'whitespace-nowrap px-4 text-right',
+      cellClassName: 'whitespace-nowrap px-4 text-right align-middle',
+      render: (b) => {
+        const job = b.activeSlot?.job;
+        const hasPendingOrScheduledAction =
+          (b.status === 'PENDING' && (canSchedule || canOverride)) ||
+          (b.status === 'SCHEDULED' && (canOperatorStart || isSupervisor || canSchedule)) ||
+          (['PENDING', 'SCHEDULED'].includes(b.status) && (isSupervisor || isFarmerOnly || hasRole('STAFF')));
+        if (!hasPendingOrScheduledAction) {
+          if (b.status === 'COMPLETED' && job?.billingStatus === 'INVOICED' && job?.invoice) {
+            return (
+              <Link
+                to={`/billing/invoices/${job.invoice.id}`}
+                className="inline-flex h-8 items-center rounded-lg border border-border-subtle bg-white px-2.5 font-mono text-[11px] font-medium text-brand-700 transition hover:border-brand-300 hover:bg-brand-50"
+              >
+                {job.invoice.invoiceNo}
+              </Link>
+            );
+          }
+          if (b.status === 'COMPLETED' && job && job.billingStatus !== 'INVOICED') {
+            return (
+              <Link
+                to="/jobs"
+                className="inline-flex h-8 items-center rounded-lg border border-amber-200 bg-amber-50 px-2.5 text-[11.5px] font-medium text-amber-900 transition hover:bg-amber-100"
+              >
+                Review Job
+              </Link>
+            );
+          }
+          return <span className="text-xs text-slate-300">—</span>;
+        }
+        return (
+          <div className="inline-flex flex-nowrap items-center justify-end gap-1.5">
           {b.status === 'PENDING' && canSchedule && (
             <button
               type="button"
@@ -545,7 +600,8 @@ export default function BookingsPage() {
               </button>
             )}
         </div>
-      ),
+        );
+      },
     },
   ];
 
@@ -562,7 +618,7 @@ export default function BookingsPage() {
               ? 'View your scheduled field assignments and start jobs.'
               : 'FIFO request queue with conflict-free composite equipment and operator allocation.'
         }
-        breadcrumbs={[{ label: 'Operations' }, { label: 'Bookings' }]}
+        breadcrumbs={isFarmerOnly ? [{ label: isHi ? 'होम' : 'Home', to: '/workspace' }, { label: isHi ? 'मेरी बुकिंग' : 'My Bookings' }] : [{ label: 'Operations' }, { label: 'Bookings' }]}
         actions={
           hasPermission('bookings:create') && (
             <button
@@ -658,6 +714,198 @@ export default function BookingsPage() {
             </div>
           )}
         </div>
+      ) : isFarmerOnly ? (
+        <div className="space-y-4">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="relative w-full sm:max-w-xs">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" aria-hidden="true" />
+              <input
+                type="search"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder={isHi ? 'बुकिंग या सेवा खोजें...' : 'Search booking no or service...'}
+                className="h-11 w-full rounded-xl border border-border-subtle bg-white pl-9 pr-3 text-sm"
+              />
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {[
+                { key: 'all', en: 'All', hi: 'सभी' },
+                { key: 'PENDING', en: 'Pending', hi: 'लंबित' },
+                { key: 'SCHEDULED', en: 'Scheduled', hi: 'शेड्यूल' },
+                { key: 'IN_PROGRESS', en: 'Active', hi: 'जारी' },
+                { key: 'COMPLETED', en: 'Completed', hi: 'पूर्ण' },
+                { key: 'CANCELLED', en: 'Cancelled', hi: 'रद्द' },
+              ].map((pill) => (
+                <button
+                  key={pill.key}
+                  type="button"
+                  onClick={() => setStatusFilter(pill.key)}
+                  className={`min-h-9 rounded-full px-3 text-xs font-semibold transition ${
+                    statusFilter === pill.key
+                      ? 'bg-brand-600 text-white'
+                      : 'border border-border-subtle bg-white text-brand-900/75'
+                  }`}
+                >
+                  {isHi ? pill.hi : pill.en}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {myBookingsQuery.isLoading ? (
+            <div className="flex items-center justify-center gap-2 rounded-2xl border border-border-subtle bg-white py-14 text-sm text-brand-900/60">
+              <Loader2 className="h-5 w-5 animate-spin text-brand-600" aria-hidden="true" />
+              {isHi ? 'बुकिंग लोड हो रही हैं...' : 'Loading your bookings...'}
+            </div>
+          ) : (() => {
+            const q = search.trim().toLowerCase();
+            const filtered = rows.filter((b) => {
+              if (statusFilter !== 'all' && b.status !== statusFilter) return false;
+              if (!q) return true;
+              return (
+                b.bookingNo?.toLowerCase().includes(q) ||
+                b.serviceName?.toLowerCase().includes(q) ||
+                b.fieldName?.toLowerCase().includes(q)
+              );
+            });
+            if (filtered.length === 0) {
+              return (
+                <div className="rounded-2xl border border-border-subtle bg-white p-10 text-center">
+                  <p className="text-sm font-semibold text-brand-900">
+                    {isHi ? 'कोई बुकिंग नहीं मिली' : 'No matching bookings found'}
+                  </p>
+                  <p className="mt-1 text-xs text-brand-900/60">
+                    {isHi ? 'नई कृषि सेवा बुक करने के लिए नीचे क्लिक करें।' : 'Request a tractor, implement, or harvester from the service catalogue.'}
+                  </p>
+                  <Link
+                    to="/book-service"
+                    className="mt-4 inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-brand-600 px-5 text-sm font-semibold text-white hover:bg-brand-700"
+                  >
+                    <Plus className="h-4 w-4" aria-hidden="true" />
+                    {isHi ? 'सेवा बुक करें' : 'Book a Service'}
+                  </Link>
+                </div>
+              );
+            }
+            return (
+              <div className="grid gap-4 md:grid-cols-2">
+                {filtered.map((b) => {
+                  const badge = STATUS_BADGE[b.status] || { tone: 'slate', label: b.status };
+                  const showTimeline = expandedTimelineId === b.id;
+                  const canCancelReq =
+                    ['PENDING', 'SCHEDULED'].includes(b.status) &&
+                    b.cancelRequestStatus !== 'PENDING';
+                  return (
+                    <article key={b.id} className="flex flex-col rounded-2xl border border-border-subtle bg-surface-card p-4 shadow-sm">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="flex min-w-0 items-start gap-3">
+                          {b.serviceImagePath && (
+                            <img
+                              src={b.serviceImagePath}
+                              alt={b.serviceName}
+                              className="h-14 w-14 shrink-0 rounded-xl object-cover"
+                            />
+                          )}
+                          <div className="min-w-0">
+                            <p className="truncate font-semibold text-brand-900">{b.serviceName}</p>
+                            <p className="font-mono text-xs text-brand-900/60">{b.bookingNo}</p>
+                            {b.fieldName && (
+                              <p className="text-xs text-brand-900/70">{b.fieldName}</p>
+                            )}
+                          </div>
+                        </div>
+                        <StatusBadge tone={badge.tone}>{badge.label}</StatusBadge>
+                      </div>
+
+                      <dl className="mt-3 grid grid-cols-2 gap-2 rounded-xl bg-surface-muted/60 p-3 text-xs">
+                        <div>
+                          <dt className="text-brand-900/55">{isHi ? 'लॉक दर' : 'Locked Rate'}</dt>
+                          <dd className="font-semibold text-brand-700">
+                            ₹{Number(b.rateSnapshot).toLocaleString('en-IN')}/{b.billingUnit}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="text-brand-900/55">
+                            {b.activeSlot ? (isHi ? 'तय समय' : 'Confirmed Slot') : isHi ? 'पसंदीदा तिथि' : 'Preferred Date'}
+                          </dt>
+                          <dd className="font-medium text-brand-900">
+                            {b.activeSlot
+                              ? formatDateTimeIST(b.activeSlot.startAt)
+                              : formatPreferredDateIST(b.preferredDate, isHi)}
+                          </dd>
+                        </div>
+                        {b.activeSlot?.equipment?.length > 0 && (
+                          <div className="col-span-2">
+                            <dt className="text-brand-900/55">{isHi ? 'उपकरण एवं ऑपरेटर' : 'Assigned Crew'}</dt>
+                            <dd className="font-medium text-brand-900">
+                              {b.activeSlot.equipment.map((e) => e.name).join(' + ')}
+                              {b.activeSlot.operator ? ` · ${b.activeSlot.operator.fullName}` : ''}
+                            </dd>
+                          </div>
+                        )}
+                      </dl>
+
+                      {b.cancelRequestStatus === 'PENDING' && (
+                        <p className="mt-2 rounded-lg bg-amber-50 px-3 py-1.5 text-[11px] font-medium text-amber-900">
+                          {isHi ? 'रद्द करने का अनुरोध समीक्षाधीन है।' : 'Cancellation request is pending manager review.'}
+                        </p>
+                      )}
+
+                      {showTimeline && (
+                        <div className="mt-3 rounded-xl border border-border-subtle bg-white p-3.5">
+                          <p className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-brand-900/55">
+                            {isHi ? 'स्थिति समयरेखा' : 'Progress Timeline'}
+                          </p>
+                          <BookingStatusTimeline history={b.history || []} isHi={isHi} />
+                        </div>
+                      )}
+
+                      <div className="mt-auto flex flex-wrap items-center gap-2 border-t border-border-subtle pt-3">
+                        <button
+                          type="button"
+                          onClick={() => setExpandedTimelineId(showTimeline ? null : b.id)}
+                          className="inline-flex min-h-9 items-center rounded-lg border border-border-subtle bg-white px-3 text-xs font-semibold text-brand-900 hover:bg-surface-muted"
+                        >
+                          {showTimeline
+                            ? isHi ? 'समयरेखा छुपाएं' : 'Hide timeline'
+                            : isHi ? 'प्रगति देखें' : 'View timeline'}
+                        </button>
+                        {b.activeSlot?.job?.status === 'COMPLETED' && b.activeSlot.job.confirmationStatus === 'PENDING' && (
+                          <Link
+                            to="/jobs"
+                            className="inline-flex min-h-9 items-center rounded-lg bg-brand-600 px-3 text-xs font-semibold text-white hover:bg-brand-700"
+                          >
+                            {isHi ? 'कार्य पुष्टि करें' : 'Confirm Work'}
+                          </Link>
+                        )}
+                        {b.activeSlot?.job?.invoice && (
+                          <Link
+                            to={`/billing/invoices/${b.activeSlot.job.invoice.id}`}
+                            className="inline-flex min-h-9 items-center rounded-lg bg-emerald-50 px-3 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
+                          >
+                            {b.activeSlot.job.invoice.invoiceNo}
+                          </Link>
+                        )}
+                        {canCancelReq && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCancelMode('request');
+                              setCancelTarget(b);
+                            }}
+                            className="ml-auto inline-flex min-h-9 items-center rounded-lg border border-amber-300 bg-amber-50 px-3 text-xs font-semibold text-amber-900 hover:bg-amber-100"
+                          >
+                            {isHi ? 'रद्द अनुरोध' : 'Request Cancel'}
+                          </button>
+                        )}
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            );
+          })()}
+        </div>
       ) : (
         <div className="space-y-3">
           {isDesk && (
@@ -665,7 +913,7 @@ export default function BookingsPage() {
               <select
                 value={statusFilter}
                 onChange={(e) => { setStatusFilter(e.target.value); setPage(1); }}
-                className="h-10 rounded-xl border border-border-subtle bg-white px-3 text-xs font-medium text-brand-900"
+                className="h-9 rounded-lg border border-border-subtle bg-white pl-3 pr-7 text-xs font-medium text-brand-900"
               >
                 <option value="all">All statuses</option>
                 <option value="PENDING">In Queue</option>
@@ -677,13 +925,13 @@ export default function BookingsPage() {
             </FilterBar>
           )}
 
-          <div className="overflow-hidden rounded-2xl border border-border-subtle bg-surface-card shadow-sm">
+          <div className="overflow-hidden rounded-xl border border-border-subtle bg-white">
             <DataTable
               columns={columns}
               rows={rows}
               isLoading={isDesk ? bookingsQuery.isLoading : isFarmerOnly ? myBookingsQuery.isLoading : opBookingsQuery.isLoading}
               emptyMessage="No bookings found."
-              minWidthClass="min-w-[860px]"
+              minWidthClass="min-w-[820px]"
             />
             {isDesk && (
               <Pagination

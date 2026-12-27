@@ -101,6 +101,7 @@ export default function EquipmentPage() {
       brandModel: '',
       status: 'IN_SERVICE',
       tracksHours: true,
+      consumesFuel: true,
       currentHours: '0.00',
       serviceIntervalHours: '',
       purchaseYear: '',
@@ -119,6 +120,7 @@ export default function EquipmentPage() {
       brandModel: editing?.brandModel || '',
       status: editing?.status || 'IN_SERVICE',
       tracksHours: editing ? Boolean(editing.tracksHours) : true,
+      consumesFuel: editing ? Boolean(editing.consumesFuel) : true,
       currentHours: editing?.currentHours ?? '0.00',
       serviceIntervalHours: editing?.serviceIntervalHours ?? '',
       purchaseYear: editing?.purchaseYear ? String(editing.purchaseYear) : '',
@@ -161,6 +163,7 @@ export default function EquipmentPage() {
     const cat = categories.find((c) => String(c.id) === String(selectedCategoryId));
     if (cat) {
       setValue('tracksHours', Boolean(cat.tracksHours));
+      setValue('consumesFuel', Boolean(cat.consumesFuel));
     }
   }, [selectedCategoryId, drawerOpen, isEdit, categories, setValue]);
 
@@ -174,6 +177,7 @@ export default function EquipmentPage() {
         // Keep status unchanged on ordinary edit when unit is RETIRED (restoration uses /restore)
         status: isEdit && initialStatus === 'RETIRED' ? 'RETIRED' : values.status,
         tracksHours: Boolean(values.tracksHours),
+        consumesFuel: Boolean(values.consumesFuel),
         currentHours: values.currentHours.trim() === '' ? '0.00' : values.currentHours.trim(),
         serviceIntervalHours:
           values.serviceIntervalHours.trim() === '' ? null : values.serviceIntervalHours.trim(),
@@ -738,6 +742,15 @@ export default function EquipmentPage() {
                 className="h-4 w-4 rounded border-border-subtle text-brand-600 focus:ring-brand-600/30"
               />
               <span>{isHi ? 'इंजन मीटर घंटे ट्रैक करें' : 'Track engine hour-meter readings'}</span>
+            </label>
+
+            <label className="flex cursor-pointer items-center gap-2.5 text-sm font-medium text-brand-900">
+              <input
+                type="checkbox"
+                {...register('consumesFuel')}
+                className="h-4 w-4 rounded border-border-subtle text-brand-600 focus:ring-brand-600/30"
+              />
+              <span>{isHi ? 'डीजल / ईंधन का उपयोग करता है (मॉड्यूल 08)' : 'Consumes diesel/fuel (eligible for refueling logs)'}</span>
             </label>
 
             <div className="grid gap-3 sm:grid-cols-2">

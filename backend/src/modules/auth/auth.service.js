@@ -472,5 +472,17 @@ export function createAuthService({ db, env }) {
         return { revoked: Boolean(revoked) };
       }, db);
     },
+
+    async updatePreferences({ userId, preferredLanguage }) {
+      const { rows } = await db.query(
+        `UPDATE users SET preferred_language = $2 WHERE id = $1 RETURNING preferred_language`,
+        [userId, preferredLanguage]
+      );
+      await db.query(
+        `UPDATE farmers SET preferred_language = $2 WHERE user_id = $1`,
+        [userId, preferredLanguage]
+      );
+      return { preferredLanguage: rows[0]?.preferred_language || preferredLanguage };
+    },
   };
 }

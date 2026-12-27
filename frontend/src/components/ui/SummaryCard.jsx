@@ -6,35 +6,38 @@ export default function SummaryCard({
   loading = false,
   tone = 'brand',
 }) {
-  const toneClass =
+  const iconTone =
     tone === 'amber'
-      ? 'bg-amber-50 text-amber-700 ring-amber-200'
+      ? 'text-amber-600'
       : tone === 'red'
-        ? 'bg-red-50 text-red-700 ring-red-200'
+        ? 'text-red-600'
         : tone === 'slate'
-          ? 'bg-slate-100 text-slate-700 ring-slate-200'
-          : 'bg-brand-50 text-brand-700 ring-brand-200';
+          ? 'text-slate-400'
+          : 'text-brand-600/80';
+
+  const accentBorder =
+    tone === 'amber'
+      ? 'border-l-amber-500'
+      : tone === 'red'
+        ? 'border-l-red-500'
+        : 'border-l-transparent';
 
   return (
-    <div className="rounded-2xl border border-border-subtle bg-surface-card p-5 shadow-sm">
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <p className="text-xs font-medium uppercase tracking-wide text-brand-900/60">{label}</p>
-          {loading ? (
-            <div className="mt-2 h-8 w-20 animate-pulse rounded-lg bg-surface-muted" />
-          ) : (
-            <p className="mt-1.5 text-2xl font-semibold tracking-tight text-brand-900">
-              {value ?? '—'}
-            </p>
-          )}
-          {sub ? <p className="mt-1 text-xs text-brand-900/65">{sub}</p> : null}
-        </div>
-        {Icon && (
-          <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ring-1 ${toneClass}`}>
-            <Icon className="h-5 w-5" aria-hidden="true" />
-          </div>
-        )}
+    <div
+      className={`rounded-xl border border-border-subtle border-l-[3px] ${accentBorder} bg-white px-4 py-3.5 transition-colors hover:border-slate-300`}
+    >
+      <div className="flex items-start justify-between gap-2">
+        <p className="text-[12.5px] font-medium text-brand-900/65">{label}</p>
+        {Icon && <Icon className={`mt-0.5 h-4 w-4 shrink-0 ${iconTone}`} aria-hidden="true" />}
       </div>
+      {loading ? (
+        <div className="mt-2 h-7 w-20 animate-pulse rounded bg-surface-muted" />
+      ) : (
+        <p className="mt-1.5 text-[23px] font-semibold leading-tight tracking-[-0.02em] text-brand-900 tabular-nums">
+          {value ?? '—'}
+        </p>
+      )}
+      {sub ? <p className="mt-1 text-[11.5px] text-brand-900/55">{sub}</p> : null}
     </div>
   );
 }

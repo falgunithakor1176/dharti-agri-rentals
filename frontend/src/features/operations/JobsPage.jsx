@@ -7,6 +7,8 @@ import {
   CheckCircle2,
   ClipboardCheck,
   Edit3,
+  Flag,
+  Fuel,
   Loader2,
   RefreshCw,
 } from 'lucide-react';
@@ -17,6 +19,7 @@ import StatusBadge from '@/components/ui/StatusBadge';
 import FormDrawer from '@/components/ui/FormDrawer';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import NoticeBanner from '@/components/ui/NoticeBanner';
+import FuelLogDrawer from '@/features/fuel/FuelLogDrawer';
 import {
   assistedCompleteJobRequest,
   assistedConfirmJobRequest,
@@ -85,6 +88,7 @@ export default function JobsPage() {
 
   // Dispute Review / Adjust Drawer (OWNER / MANAGER)
   const [adjustTarget, setAdjustTarget] = useState(null);
+  const [fuelJobTarget, setFuelJobTarget] = useState(null);
   const [adjustForm, setAdjustForm] = useState({
     endMeter: '',
     downtimeHours: '0',
@@ -283,77 +287,108 @@ export default function JobsPage() {
   const columns = [
     {
       key: 'job',
-      header: 'Job / Booking',
+      header: 'Job',
+      headerClassName: 'whitespace-nowrap',
+      cellClassName: 'whitespace-nowrap',
       render: (j) => (
-        <div>
-          <div className="flex flex-wrap items-center gap-1.5">
-            <p className="font-semibold text-brand-900">Job #{j.id} · {j.bookingNo}</p>
-            {j.isHistoricalEntry && <StatusBadge tone="slate">Historical</StatusBadge>}
+        <div className="space-y-0.5">
+          <div className="flex items-center gap-1.5">
+            <span className="font-mono text-[13px] font-semibold text-brand-900">{j.bookingNo}</span>
+            <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-medium text-slate-600">
+              #{j.id}
+            </span>
+            {j.isHistoricalEntry && <StatusBadge tone="slate">Hist.</StatusBadge>}
           </div>
-          <p className="text-xs text-brand-900/60">{j.serviceName}</p>
-          {j.scheduledStartAt && (
-            <p className="text-[11px] text-brand-900/50">
-              Slot: {new Date(j.scheduledStartAt).toLocaleString('en-IN', { dateStyle: 'short', timeStyle: 'short' })}
-            </p>
-          )}
+          <p className="text-[11.5px] text-brand-900/60">
+            {j.serviceName}
+            {j.scheduledStartAt ? (
+              <> · {new Date(j.scheduledStartAt).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: 'numeric', minute: '2-digit' })}</>
+            ) : null}
+          </p>
         </div>
       ),
     },
     {
       key: 'farmer',
-      header: isFarmerOnly ? 'Field / Operator' : 'Farmer / Operator',
+      header: isFarmerOnly ? 'Field / Operator' : 'Farmer / Crew',
       render: (j) => (
-        <div>
-          {!isFarmerOnly && <p className="font-medium text-brand-900">{j.farmerName}</p>}
-          <p className="text-xs text-brand-900/60">
+        <div className="min-w-[140px] max-w-[200px] space-y-0.5">
+          {!isFarmerOnly && <p className="truncate text-[13px] font-semibold text-brand-900">{j.farmerName}</p>}
+          <p className="truncate text-[11.5px] text-brand-900/60" title={`${j.villageName}${j.fieldName ? ` · ${j.fieldName}` : ''}`}>
             {j.villageName}{j.fieldName ? ` · ${j.fieldName}` : ''}
           </p>
           {j.assignedOperatorName && (
-            <p className="mt-0.5 text-[11px] text-brand-900/60">
-              Op: {j.assignedOperatorName} ({j.assignedOperatorHasLogin ? 'Linked' : 'Offline'})
-            </p>
+            <p className="truncate text-[11px] text-brand-900/45">Op: {j.assignedOperatorName}</p>
           )}
         </div>
       ),
     },
     {
       key: 'metrics',
-      header: 'Meter / Area / Diesel',
-      render: (j) => (
-        <div className="text-xs text-brand-900/80">
-          {j.startMeter != null || j.endMeter != null ? (
-            <p>Meter: {j.startMeter ?? '—'} → {j.endMeter ?? '—'} ({j.billableHours ?? '—'} billable hr)</p>
-          ) : null}
-          {j.completedAreaAcres != null ? <p>Area: {j.completedAreaAcres} ac</p> : null}
-          {Number(j.dieselLiters) > 0 ? <p>Diesel (est.): {j.dieselLiters} L</p> : null}
-        </div>
-      ),
+      header: 'Output',
+      headerClassName: 'whitespace-nowrap',
+      cellClassName: 'whitespace-nowrap',
+      render: (j) => {
+        if (j.billingUnit === 'HOUR') {
+          const hrs = Number(j.billableHours ?? 0);
+          const isZero = j.status === 'COMPLETED' && hrs <= 0;
+          return (
+            <div className="space-y-0.5 text-[12px] tabular-nums">
+              <p className={`font-semibold ${isZero ? 'text-red-700' : 'text-brand-900'}`}>
+                {j.billableHours != null ? `${j.billableHours} hr` : 'In progress'}
+              </p>
+              <p className="text-[11px] text-brand-900/50">
+                {j.startMeter ?? '—'} → {j.endMeter ?? '—'}
+              </p>
+            </div>
+          );
+        }
+        if (j.billingUnit === 'ACRE') {
+          return (
+            <div className="space-y-0.5 text-[12px] tabular-nums">
+              <p className="font-semibold text-brand-900">
+                {j.completedAreaAcres != null ? `${j.completedAreaAcres} ac` : '—'}
+              </p>
+              <p className="text-[11px] text-brand-900/50">Per acre</p>
+            </div>
+          );
+        }
+        return (
+          <div className="space-y-0.5 text-[12px] tabular-nums">
+            <p className="font-semibold text-brand-900">{j.rentalDays ?? '1'} day</p>
+            <p className="text-[11px] text-brand-900/50">Per day</p>
+          </div>
+        );
+      },
     },
     {
       key: 'status',
-      header: 'Job Status',
-      render: (j) => (
-        <div className="space-y-1">
-          <StatusBadge tone={j.status === 'COMPLETED' ? 'green' : 'blue'}>{j.status}</StatusBadge>
-          {(j.startedExecutionMode === 'ASSISTED_BY_DESK' || j.completedExecutionMode === 'ASSISTED_BY_DESK') && (
-            <p className="text-[10.5px] font-medium text-amber-800">Assisted</p>
-          )}
-        </div>
-      ),
-    },
-    {
-      key: 'confirm',
-      header: 'Confirmation',
+      header: 'Status',
+      headerClassName: 'whitespace-nowrap',
+      cellClassName: 'whitespace-nowrap',
       render: (j) => {
         const meta = CONFIRM_BADGE[j.confirmationStatus] || CONFIRM_BADGE.PENDING;
         return (
-          <div className="space-y-0.5">
-            <StatusBadge tone={meta.tone}>{meta.label}</StatusBadge>
-            {j.confirmationMethod && (
-              <p className="text-[10.5px] text-brand-900/55">{j.confirmationMethod.replace('_', ' ')}</p>
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <StatusBadge tone={j.status === 'COMPLETED' ? 'green' : 'blue'}>
+                {j.status === 'COMPLETED' ? 'Completed' : 'Active'}
+              </StatusBadge>
+              <StatusBadge tone={meta.tone}>
+                {j.confirmationStatus === 'CONFIRMED_ASSISTED'
+                  ? 'Assisted'
+                  : j.confirmationStatus === 'LEGACY_UNVERIFIED'
+                    ? 'Legacy'
+                    : meta.label}
+              </StatusBadge>
+            </div>
+            {j.billingStatus === 'PENDING_REVIEW' && (
+              <p className="text-[11px] text-amber-800" title={j.billingLastError || ''}>
+                {BILLING_REASON_LABEL[j.billingReviewReason] || 'Pending billing review'}
+              </p>
             )}
             {j.confirmationStatus === 'DISPUTED' && j.disputeReason && (
-              <p className="max-w-[160px] truncate text-[10.5px] text-red-700" title={j.disputeReason}>
+              <p className="max-w-[200px] truncate text-[11px] text-red-700" title={j.disputeReason}>
                 {j.disputeReason}
               </p>
             )}
@@ -362,37 +397,10 @@ export default function JobsPage() {
       },
     },
     {
-      key: 'billing',
-      header: 'Billing',
-      render: (j) => (
-        <div className="space-y-0.5">
-          {j.billingStatus === 'INVOICED' && j.invoice ? (
-            <Link
-              to={`/billing/invoices/${j.invoice.id}`}
-              className="inline-flex rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-800 ring-1 ring-emerald-200 hover:underline"
-            >
-              {j.invoice.invoiceNo}
-            </Link>
-          ) : j.billingStatus === 'PENDING_REVIEW' ? (
-            <>
-              <StatusBadge tone="amber">Pending Review</StatusBadge>
-              {j.billingReviewReason && (
-                <p className="text-[10.5px] text-brand-900/60">
-                  {BILLING_REASON_LABEL[j.billingReviewReason] || j.billingReviewReason}
-                </p>
-              )}
-            </>
-          ) : (
-            <StatusBadge tone="slate">Not Ready</StatusBadge>
-          )}
-        </div>
-      ),
-    },
-    {
       key: 'actions',
       header: 'Action',
-      headerClassName: 'text-right',
-      cellClassName: 'text-right',
+      headerClassName: 'whitespace-nowrap text-right',
+      cellClassName: 'whitespace-nowrap text-right',
       render: (j) => {
         const isConfirmed =
           j.confirmationStatus === 'CONFIRMED_BY_FARMER' ||
@@ -408,7 +416,25 @@ export default function JobsPage() {
           j.confirmationStatus !== 'DISPUTED';
 
         return (
-          <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+          <div className="inline-flex flex-nowrap items-center justify-end gap-1.5">
+            {j.billingStatus === 'INVOICED' && j.invoice && (
+              <Link
+                to={`/billing/invoices/${j.invoice.id}`}
+                className="inline-flex h-8 items-center rounded-lg border border-border-subtle bg-white px-2.5 font-mono text-[11px] font-medium text-brand-700 transition hover:border-brand-300 hover:bg-brand-50"
+              >
+                {j.invoice.invoiceNo}
+              </Link>
+            )}
+            {j.status === 'IN_PROGRESS' && (canOperatorComplete || isDesk) && (
+              <button
+                type="button"
+                onClick={() => setFuelJobTarget(j)}
+                className="inline-flex h-8 items-center gap-1 rounded-lg border border-border-subtle bg-white px-2.5 text-xs font-medium text-brand-700 hover:bg-brand-50"
+              >
+                <Fuel className="h-3.5 w-3.5" aria-hidden="true" />
+                Fuel
+              </button>
+            )}
             {j.status === 'IN_PROGRESS' && canOperatorComplete && (
               <button
                 type="button"
@@ -491,10 +517,10 @@ export default function JobsPage() {
                 type="button"
                 disabled={retryInvoiceMutation.isPending}
                 onClick={() => retryInvoiceMutation.mutate(j.id)}
-                className="inline-flex h-8 items-center gap-1 rounded-lg border border-brand-600 bg-white px-2.5 text-xs font-semibold text-brand-700 hover:bg-brand-50"
+                title="Retry invoice generation"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-border-subtle bg-white text-brand-700 transition hover:border-brand-300 hover:bg-brand-50 disabled:opacity-50"
               >
                 <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-                Retry Invoice
               </button>
             )}
           </div>
@@ -519,7 +545,7 @@ export default function JobsPage() {
           <select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
-            className="h-10 rounded-xl border border-border-subtle bg-white px-3 text-xs font-semibold text-brand-900"
+            className="h-9 rounded-lg border border-border-subtle bg-white pl-3 pr-7 text-xs font-medium text-brand-900"
           >
             <option value="all">All jobs</option>
             <option value="IN_PROGRESS">In Progress</option>
@@ -537,19 +563,156 @@ export default function JobsPage() {
         </div>
       )}
 
-      <div className="overflow-hidden rounded-2xl border border-border-subtle bg-surface-card shadow-sm">
-        <DataTable
-          columns={columns}
-          rows={jobsQuery.data?.jobs || []}
-          isLoading={jobsQuery.isLoading}
-          emptyMessage={
-            isFarmerOnly
-              ? 'No field jobs recorded for your account yet.'
-              : 'No field jobs yet. Wait for the assigned operator to start a scheduled booking.'
-          }
-          minWidthClass="min-w-[1000px]"
-        />
-      </div>
+      {isFarmerOnly ? (
+        <div className="space-y-4">
+          {jobsQuery.isLoading ? (
+            <div className="flex items-center justify-center gap-2 rounded-2xl border border-border-subtle bg-white py-14 text-sm text-brand-900/60">
+              <Loader2 className="h-5 w-5 animate-spin text-brand-600" />
+              Loading your field jobs...
+            </div>
+          ) : (jobsQuery.data?.jobs || []).length === 0 ? (
+            <div className="rounded-2xl border border-border-subtle bg-white p-10 text-center text-sm text-brand-900/65">
+              No field jobs recorded for your account yet.
+            </div>
+          ) : (
+            <div className="grid gap-4 md:grid-cols-2">
+              {(jobsQuery.data?.jobs || []).map((j) => {
+                const cMeta = CONFIRM_BADGE[j.confirmationStatus] || CONFIRM_BADGE.PENDING;
+                const qty =
+                  j.billingUnit === 'HOUR'
+                    ? Number(j.billableHours ?? j.actualHours ?? 0)
+                    : j.billingUnit === 'ACRE'
+                      ? Number(j.completedAreaAcres ?? 0)
+                      : Number(j.rentalDays ?? 0);
+                const estBill = qty > 0 ? qty * Number(j.rateSnapshot || 0) : null;
+                const canConfirmNow =
+                  j.status === 'COMPLETED' &&
+                  j.billingStatus !== 'INVOICED' &&
+                  ['PENDING', 'LEGACY_UNVERIFIED'].includes(j.confirmationStatus);
+                const canDisputeNow =
+                  j.status === 'COMPLETED' &&
+                  j.billingStatus !== 'INVOICED' &&
+                  j.confirmationStatus !== 'DISPUTED';
+                return (
+                  <article key={j.id} className="flex flex-col rounded-2xl border border-border-subtle bg-surface-card p-5 shadow-sm">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <p className="text-base font-semibold text-brand-900">{j.serviceName}</p>
+                        <p className="font-mono text-xs text-brand-900/60">
+                          {j.bookingNo}{j.fieldName ? ` · ${j.fieldName}` : ''}
+                        </p>
+                      </div>
+                      <StatusBadge tone={cMeta.tone}>{cMeta.label}</StatusBadge>
+                    </div>
+
+                    <dl className="mt-3 grid grid-cols-2 gap-2.5 rounded-xl bg-surface-muted/60 p-3 text-xs">
+                      <div>
+                        <dt className="text-brand-900/55">Operator</dt>
+                        <dd className="font-medium text-brand-900">{j.assignedOperatorName || '—'}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-brand-900/55">Agreed Rate</dt>
+                        <dd className="font-semibold text-brand-700">
+                          ₹{Number(j.rateSnapshot || 0).toLocaleString('en-IN')}/{j.billingUnit}
+                        </dd>
+                      </div>
+                      {(j.startMeter != null || j.endMeter != null) && (
+                        <div>
+                          <dt className="text-brand-900/55">Meter Reading</dt>
+                          <dd className="font-medium text-brand-900">
+                            {j.startMeter ?? '—'} → {j.endMeter ?? '—'}
+                          </dd>
+                        </div>
+                      )}
+                      {j.billingUnit === 'HOUR' && j.billableHours != null && (
+                        <div>
+                          <dt className="text-brand-900/55">Billable Hours</dt>
+                          <dd className="font-medium text-brand-900">
+                            {j.billableHours} hr {Number(j.downtimeHours || 0) > 0 ? `(downtime ${j.downtimeHours} hr)` : ''}
+                          </dd>
+                        </div>
+                      )}
+                      {j.completedAreaAcres != null && (
+                        <div>
+                          <dt className="text-brand-900/55">Completed Area</dt>
+                          <dd className="font-medium text-brand-900">{j.completedAreaAcres} ac</dd>
+                        </div>
+                      )}
+                      {j.rentalDays != null && j.billingUnit === 'DAY' && (
+                        <div>
+                          <dt className="text-brand-900/55">Rental Days</dt>
+                          <dd className="font-medium text-brand-900">{j.rentalDays}</dd>
+                        </div>
+                      )}
+                      {estBill !== null && (
+                        <div className="col-span-2 flex items-center justify-between border-t border-border-subtle pt-2">
+                          <dt className="font-semibold text-brand-900">Calculated Amount</dt>
+                          <dd className="text-sm font-bold text-brand-700">
+                            ₹{estBill.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                          </dd>
+                        </div>
+                      )}
+                    </dl>
+
+                    {j.confirmationStatus === 'DISPUTED' && j.disputeReason && (
+                      <p className="mt-2 rounded-lg bg-red-50 px-3 py-2 text-xs text-red-800">
+                        <strong>Dispute reason:</strong> {j.disputeReason}
+                      </p>
+                    )}
+
+                    {j.billingStatus === 'PENDING_REVIEW' && j.confirmationStatus !== 'PENDING' && (
+                      <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                        Invoice status: Pending Review ({BILLING_REASON_LABEL[j.billingReviewReason] || j.billingReviewReason || 'under review'}).
+                      </p>
+                    )}
+
+                    <div className="mt-auto flex flex-wrap items-center gap-2 border-t border-border-subtle pt-3.5">
+                      {canConfirmNow && (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmTarget(j)}
+                          className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-brand-600 px-4 text-xs font-semibold text-white hover:bg-brand-700"
+                        >
+                          <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+                          Confirm Work
+                        </button>
+                      )}
+                      {canDisputeNow && (
+                        <button
+                          type="button"
+                          onClick={() => setDisputeTarget(j)}
+                          className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-red-200 bg-red-50 px-3.5 text-xs font-semibold text-red-700 hover:bg-red-100"
+                        >
+                          <Flag className="h-3.5 w-3.5" aria-hidden="true" />
+                          Raise Dispute
+                        </button>
+                      )}
+                      {j.billingStatus === 'INVOICED' && j.invoice && (
+                        <Link
+                          to={`/billing/invoices/${j.invoice.id}`}
+                          className="inline-flex min-h-10 items-center rounded-xl bg-emerald-50 px-3.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
+                        >
+                          View Invoice {j.invoice.invoiceNo}
+                        </Link>
+                      )}
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="overflow-hidden rounded-xl border border-border-subtle bg-white">
+          <DataTable
+            columns={columns}
+            rows={jobsQuery.data?.jobs || []}
+            isLoading={jobsQuery.isLoading}
+            emptyMessage="No field jobs yet. Wait for the assigned operator to start a scheduled booking."
+            minWidthClass="min-w-[820px]"
+          />
+        </div>
+      )}
 
       {/* Complete Job Drawer — measurements only; confirmation is strictly separate */}
       <FormDrawer
@@ -583,6 +746,28 @@ export default function JobsPage() {
             </div>
           </div>
 
+          {completing?.billingUnit === 'HOUR' && (() => {
+            const s = Number(completing.startMeter ?? 0);
+            const e = Number(form.endMeter ?? 0);
+            const d = Number(form.downtimeHours ?? 0);
+            const invalid = !form.endMeter || Number.isNaN(e) || e <= s || e - s - d <= 0;
+            const billable = Math.max(0, Number((e - s - d).toFixed(2)));
+            const estAmt = (billable * Number(completing.rateSnapshot || 0)).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+            return (
+              <div className={`rounded-xl border p-3 text-xs ${invalid ? 'border-red-200 bg-red-50 text-red-800' : 'border-emerald-200 bg-emerald-50 text-emerald-900'}`}>
+                {invalid ? (
+                  <span>
+                    Enter an <strong>End Engine Meter</strong> higher than <strong>{completing.startMeter ?? '0'}</strong> (after downtime) so billable hours are greater than 0.
+                  </span>
+                ) : (
+                  <span>
+                    Billable hours: <strong>{billable.toFixed(2)} hr</strong> ({e.toFixed(2)} − {s.toFixed(2)} − {d.toFixed(2)}) · Est. invoice: <strong>₹{estAmt}</strong>
+                  </span>
+                )}
+              </div>
+            );
+          })()}
+
           <div className="grid gap-3 sm:grid-cols-3">
             <div>
               <label className="mb-1 block text-xs font-semibold uppercase text-brand-900/70">Completed Acres</label>
@@ -593,7 +778,7 @@ export default function JobsPage() {
               <input type="text" inputMode="decimal" value={form.rentalDays} onChange={(e) => setForm((f) => ({ ...f, rentalDays: e.target.value }))} className="h-10 w-full rounded-xl border border-border-subtle bg-white px-3 text-sm" />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-semibold uppercase text-brand-900/70">Diesel Est. (L)</label>
+              <label className="mb-1 block text-xs font-semibold uppercase text-brand-900/70">Legacy Est. Diesel (L)</label>
               <input type="text" inputMode="decimal" value={form.dieselLiters} onChange={(e) => setForm((f) => ({ ...f, dieselLiters: e.target.value }))} className="h-10 w-full rounded-xl border border-border-subtle bg-white px-3 text-sm" />
             </div>
           </div>
@@ -625,7 +810,14 @@ export default function JobsPage() {
             <button type="button" onClick={() => setCompleting(null)} className="inline-flex min-h-10 items-center rounded-xl border border-border-subtle bg-white px-4 text-sm font-semibold">Cancel</button>
             <button
               type="button"
-              disabled={completeMutation.isPending || (isAssistedComplete && (!confirmOnBehalf || assistReason.trim().length < 3))}
+              disabled={
+                completeMutation.isPending ||
+                (isAssistedComplete && (!confirmOnBehalf || assistReason.trim().length < 3)) ||
+                (completing?.billingUnit === 'HOUR' &&
+                  completing?.startMeter != null &&
+                  (!form.endMeter ||
+                    Number(form.endMeter) - Number(completing.startMeter) - Number(form.downtimeHours || 0) <= 0))
+              }
               onClick={() => completeMutation.mutate()}
               className={`inline-flex min-h-10 items-center gap-1.5 rounded-xl px-5 text-sm font-semibold text-white disabled:opacity-60 ${
                 isAssistedComplete ? 'bg-amber-700 hover:bg-amber-800' : 'bg-brand-600 hover:bg-brand-700'
@@ -695,21 +887,82 @@ export default function JobsPage() {
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
               <label className="mb-1 block text-xs font-semibold uppercase text-brand-900/70">End Meter</label>
-              <input type="text" inputMode="decimal" value={adjustForm.endMeter} onChange={(e) => setAdjustForm((f) => ({ ...f, endMeter: e.target.value }))} className="h-10 w-full rounded-xl border border-border-subtle bg-white px-3 text-sm" />
+              <input
+                type="text"
+                inputMode="decimal"
+                value={adjustForm.endMeter}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setAdjustForm((f) => {
+                    const s = Number(adjustTarget?.startMeter ?? 0);
+                    const en = Number(val);
+                    const dt = Number(f.downtimeHours || 0);
+                    const autoHrs =
+                      adjustTarget?.billingUnit === 'HOUR' && val && !Number.isNaN(en) && en >= s
+                        ? Math.max(0, Number((en - s - dt).toFixed(2))).toFixed(2)
+                        : f.billableHours;
+                    return { ...f, endMeter: val, billableHours: autoHrs };
+                  });
+                }}
+                className="h-10 w-full rounded-xl border border-border-subtle bg-white px-3 text-sm"
+              />
+              {adjustTarget?.startMeter != null && (
+                <p className="mt-0.5 text-[11px] text-brand-900/55">Started at {adjustTarget.startMeter}</p>
+              )}
             </div>
             <div>
               <label className="mb-1 block text-xs font-semibold uppercase text-brand-900/70">Downtime Hours</label>
-              <input type="text" inputMode="decimal" value={adjustForm.downtimeHours} onChange={(e) => setAdjustForm((f) => ({ ...f, downtimeHours: e.target.value }))} className="h-10 w-full rounded-xl border border-border-subtle bg-white px-3 text-sm" />
+              <input
+                type="text"
+                inputMode="decimal"
+                value={adjustForm.downtimeHours}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setAdjustForm((f) => {
+                    const s = Number(adjustTarget?.startMeter ?? 0);
+                    const en = Number(f.endMeter);
+                    const dt = Number(val || 0);
+                    const autoHrs =
+                      adjustTarget?.billingUnit === 'HOUR' && f.endMeter && !Number.isNaN(en) && en >= s
+                        ? Math.max(0, Number((en - s - dt).toFixed(2))).toFixed(2)
+                        : f.billableHours;
+                    return { ...f, downtimeHours: val, billableHours: autoHrs };
+                  });
+                }}
+                className="h-10 w-full rounded-xl border border-border-subtle bg-white px-3 text-sm"
+              />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-semibold uppercase text-brand-900/70">Billable Hours</label>
+              <label className="mb-1 block text-xs font-semibold uppercase text-brand-900/70">
+                Billable Hours {adjustTarget?.billingUnit === 'HOUR' ? <span className="text-brand-700">· Used for bill</span> : null}
+              </label>
               <input type="text" inputMode="decimal" value={adjustForm.billableHours} onChange={(e) => setAdjustForm((f) => ({ ...f, billableHours: e.target.value }))} className="h-10 w-full rounded-xl border border-border-subtle bg-white px-3 text-sm" />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-semibold uppercase text-brand-900/70">Completed Acres</label>
+              <label className="mb-1 block text-xs font-semibold uppercase text-brand-900/70">
+                Completed Acres {adjustTarget?.billingUnit === 'HOUR' ? <span className="font-normal normal-case text-slate-400">(not used for HOUR bill)</span> : null}
+              </label>
               <input type="text" inputMode="decimal" value={adjustForm.completedAreaAcres} onChange={(e) => setAdjustForm((f) => ({ ...f, completedAreaAcres: e.target.value }))} className="h-10 w-full rounded-xl border border-border-subtle bg-white px-3 text-sm" />
             </div>
           </div>
+          {adjustTarget?.billingUnit === 'HOUR' && (() => {
+            const hrs = Number(adjustForm.billableHours || 0);
+            const invalid = Number.isNaN(hrs) || hrs <= 0;
+            const est = (hrs * Number(adjustTarget.rateSnapshot || 0)).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+            return (
+              <div className={`rounded-xl border p-3 text-xs ${invalid ? 'border-red-200 bg-red-50 text-red-800' : 'border-emerald-200 bg-emerald-50 text-emerald-900'}`}>
+                {invalid ? (
+                  <span>
+                    Billable hours must be greater than <strong>0</strong> for an HOUR-billed job. Raise <strong>End Meter</strong> above <strong>{adjustTarget.startMeter ?? '0'}</strong>.
+                  </span>
+                ) : (
+                  <span>
+                    Adjusted billable: <strong>{hrs.toFixed(2)} hr</strong> · Est. invoice: <strong>₹{est}</strong>
+                  </span>
+                )}
+              </div>
+            );
+          })()}
           <div>
             <label className="mb-1 block text-xs font-semibold uppercase text-brand-900/70">Resolution / Adjustment Reason *</label>
             <input type="text" value={adjustForm.reason} onChange={(e) => setAdjustForm((f) => ({ ...f, reason: e.target.value }))} placeholder="e.g. Verified actual wet-soil downtime with operator" className="h-10 w-full rounded-xl border border-border-subtle bg-white px-3 text-sm" />
@@ -718,7 +971,11 @@ export default function JobsPage() {
             <button type="button" onClick={() => setAdjustTarget(null)} className="inline-flex min-h-10 items-center rounded-xl border border-border-subtle bg-white px-4 text-sm font-semibold">Cancel</button>
             <button
               type="button"
-              disabled={adjustForm.reason.trim().length < 3 || adjustMutation.isPending}
+              disabled={
+                adjustForm.reason.trim().length < 3 ||
+                adjustMutation.isPending ||
+                (adjustTarget?.billingUnit === 'HOUR' && Number(adjustForm.billableHours || 0) <= 0)
+              }
               onClick={() => adjustMutation.mutate()}
               className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-amber-700 px-5 text-sm font-semibold text-white hover:bg-amber-800 disabled:opacity-60"
             >
@@ -751,6 +1008,17 @@ export default function JobsPage() {
         isPending={farmerDisputeMutation.isPending}
         onConfirm={(reason) => farmerDisputeMutation.mutate(reason)}
         onClose={() => setDisputeTarget(null)}
+      />
+
+      <FuelLogDrawer
+        open={Boolean(fuelJobTarget)}
+        presetJob={fuelJobTarget}
+        defaultMode="direct"
+        onClose={() => setFuelJobTarget(null)}
+        onSuccess={() => {
+          setNotice('Fuel entry recorded against this field job.');
+          invalidateAll();
+        }}
       />
     </div>
   );

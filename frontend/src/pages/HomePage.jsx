@@ -3,6 +3,7 @@ import { Link, useLocation } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
   AlertCircle,
+  ArrowUpRight,
   CheckCircle2,
   Link2,
   Loader2,
@@ -13,15 +14,6 @@ import {
   Users,
   Wrench,
 } from 'lucide-react';
-import {
-  Bar,
-  BarChart,
-  LabelList,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from 'recharts';
 import { useAuth } from '@/features/auth/authContext';
 import { useLanguage } from '@/i18n/LanguageContext';
 import { listUsersRequest } from '@/features/auth/authApi';
@@ -43,6 +35,7 @@ import {
 import PageHeader from '@/components/ui/PageHeader';
 import SummaryCard from '@/components/ui/SummaryCard';
 import NoticeBanner from '@/components/ui/NoticeBanner';
+import FarmerDashboard from '@/features/farmerPortal/FarmerDashboard';
 
 const CoverageMap = lazy(() => import('@/features/masterData/components/CoverageMap'));
 
@@ -137,12 +130,17 @@ export default function HomePage() {
   const topVillagesChart = (villagesQuery.data?.villages || [])
     .filter((v) => v.farmerCount > 0)
     .slice(0, 8)
-    .map((v) => ({ name: v.name, farmers: v.farmerCount }));
+    .map((v) => ({ id: v.id, name: v.name, farmers: v.farmerCount }));
+  const maxVillageCount = topVillagesChart.length > 0 ? Math.max(...topVillagesChart.map((v) => v.farmers)) : 1;
 
   const hasError =
     (canReadUsers && usersQuery.isError) ||
     (isDeskRole && (farmersQuery.isError || villagesQuery.isError || bookingsStatsQuery.isError || billingStatsQuery.isError)) ||
     (isOwnerOrManager && mapSummaryQuery.isError);
+
+  if (isFarmerOnly) {
+    return <FarmerDashboard />;
+  }
 
   const bookingCounts = bookingsStatsQuery.data?.counts;
   const billingSummary = billingStatsQuery.data?.summary;
@@ -326,68 +324,107 @@ export default function HomePage() {
             </Suspense>
           </div>
 
-          <div className="space-y-4 lg:col-span-5">
-            {/* Village-wise farmer distribution */}
-            <section className="rounded-2xl border border-border-subtle bg-surface-card p-5 shadow-sm">
-              <h2 className="text-sm font-semibold text-brand-900">
-                {isHi ? 'शीर्ष गांव (किसान संख्या)' : 'Top villages by farmers'}
-              </h2>
+          <div className="flex flex-col overflow-hidden rounded-xl border border-border-subtle bg-white lg:col-span-5">
+            {/* Top villages ranked list */}
+            <section className="flex-1 p-5">
+              <div className="flex items-baseline justify-between gap-2">
+                <div>
+                  <h2 className="text-[13.5px] font-semibold text-brand-900">
+                    {isHi ? 'शीर्ष गांव' : 'Top villages'}
+                  </h2>
+                  <p className="text-[11.5px] text-brand-900/55">
+                    {isHi ? 'किसान संख्या के अनुसार' : 'By registered farmers'}
+                  </p>
+                </div>
+                <Link
+                  to="/villages"
+                  className="inline-flex items-center gap-0.5 text-[11.5px] font-medium text-brand-700 hover:underline"
+                >
+                  {isHi ? 'सभी देखें' : 'All villages'}
+                  <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
+                </Link>
+              </div>
+
               {topVillagesChart.length === 0 ? (
-                <p className="py-8 text-center text-xs text-brand-900/60">No data yet.</p>
+                <p className="py-10 text-center text-xs text-brand-900/55">No village data yet.</p>
               ) : (
-                <div className="mt-3 h-48 w-full">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={topVillagesChart} layout="vertical" margin={{ left: 0, right: 32 }}>
-                      <XAxis type="number" hide domain={[0, 'dataMax + 5']} />
-                      <YAxis
-                        type="category"
-                        dataKey="name"
-                        width={92}
-                        tick={{ fontSize: 11, fill: '#172b21' }}
-                        axisLine={false}
-                        tickLine={false}
-                      />
-                      <Tooltip
-                        cursor={{ fill: '#f2f7f4' }}
-                        contentStyle={{
-                          borderRadius: '10px',
-                          border: '1px solid #dce3dd',
-                          fontSize: '12px',
-                        }}
-                      />
-                      <Bar dataKey="farmers" fill="#245943" radius={[0, 6, 6, 0]} barSize={16}>
-                        <LabelList
-                          dataKey="farmers"
-                          position="right"
-                          style={{ fontSize: 11, fontWeight: 600, fill: '#172b21' }}
-                        />
-                      </Bar>
-                    </BarChart>
-                  </ResponsiveContainer>
+                <div className="mt-3.5 space-y-2">
+                  {topVillagesChart.map((v, idx) => {
+                    const widthPct = Math.max(8, Math.round((v.farmers / maxVillageCount) * 100));
+                    return (
+                      <Link
+                        key={v.id || v.name}
+                        to={`/farmers?search=${encodeURIComponent(v.name)}`}
+                        className="group grid grid-cols-[20px_96px_1fr_32px] items-center gap-2.5 rounded-md px-1.5 py-1 transition hover:bg-surface-muted/70"
+                      >
+                        <span className="font-mono text-[10.5px] text-slate-400 tabular-nums">
+                          {String(idx + 1).padStart(2, '0')}
+                        </span>
+                        <span className="truncate text-[12.5px] font-medium text-brand-900 group-hover:text-brand-700">
+                          {v.name}
+                        </span>
+                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                          <div
+                            className={`h-full rounded-full transition-all ${
+                              idx === 0 ? 'bg-brand-700' : 'bg-brand-600/75'
+                            }`}
+                            style={{ width: `${widthPct}%` }}
+                          />
+                        </div>
+                        <span className="text-right text-[12.5px] font-semibold text-brand-900 tabular-nums">
+                          {v.farmers}
+                        </span>
+                      </Link>
+                    );
+                  })}
                 </div>
               )}
             </section>
 
-            {/* Linked vs Offline distribution bar */}
-            <section className="rounded-2xl border border-border-subtle bg-surface-card p-5 shadow-sm">
-              <h2 className="text-sm font-semibold text-brand-900">
-                {isHi ? 'किसान खाता वितरण' : 'Farmer account distribution'}
-              </h2>
-              <div className="mt-3 h-3 w-full overflow-hidden rounded-full bg-brand-100">
+            {/* Hairline divider + Portal adoption */}
+            <section className="border-t border-border-subtle bg-slate-50/60 px-5 py-4">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-[12.5px] font-semibold text-brand-900">
+                  {isHi ? 'खाता पहुंच (लिंक बनाम ऑफ़लाइन)' : 'Account access'}
+                </h2>
+                <Link
+                  to="/farmers"
+                  className="text-[11.5px] font-medium text-brand-700 hover:underline"
+                >
+                  {isHi ? 'प्रबंधित करें' : 'Manage'}
+                </Link>
+              </div>
+
+              <div className="mt-2.5 flex h-2 w-full overflow-hidden rounded-full bg-slate-200/80">
                 <div
-                  className="h-full rounded-full bg-brand-600 transition-all"
-                  style={{ width: `${linkedPct}%` }}
+                  className="h-full bg-brand-700 transition-all"
+                  style={{ width: `${Math.max(linkedPct, linkedCount > 0 ? 2 : 0)}%` }}
                 />
               </div>
-              <div className="mt-2.5 flex items-center justify-between text-xs text-brand-900/75">
-                <span>
-                  {isHi ? 'जुड़े खाते:' : 'Linked:'}{' '}
-                  <strong className="text-brand-900">{linkedCount.toLocaleString('en-IN')}</strong> ({linkedPct}%)
-                </span>
-                <span>
-                  {isHi ? 'ऑफ़लाइन:' : 'Offline:'}{' '}
-                  <strong className="text-brand-900">{offlineCount.toLocaleString('en-IN')}</strong>
-                </span>
+
+              <div className="mt-3 grid grid-cols-2 divide-x divide-border-subtle">
+                <div className="pr-3">
+                  <div className="flex items-center gap-1.5 text-[11px] text-brand-900/60">
+                    <span className="h-2 w-2 rounded-full bg-brand-700" aria-hidden="true" />
+                    {isHi ? 'पोर्टल से जुड़े' : 'Portal-linked'}
+                  </div>
+                  <p className="mt-0.5 text-sm font-semibold text-brand-900 tabular-nums">
+                    {linkedCount.toLocaleString('en-IN')}{' '}
+                    <span className="text-[11px] font-normal text-brand-900/50">({linkedPct}%)</span>
+                  </p>
+                </div>
+                <div className="pl-3">
+                  <div className="flex items-center gap-1.5 text-[11px] text-brand-900/60">
+                    <span className="h-2 w-2 rounded-full bg-slate-300" aria-hidden="true" />
+                    {isHi ? 'ऑफ़लाइन (डेस्क)' : 'Desk-managed'}
+                  </div>
+                  <p className="mt-0.5 text-sm font-semibold text-brand-900 tabular-nums">
+                    {offlineCount.toLocaleString('en-IN')}{' '}
+                    <span className="text-[11px] font-normal text-brand-900/50">
+                      ({totalFarmers > 0 ? 100 - linkedPct : 0}%)
+                    </span>
+                  </p>
+                </div>
               </div>
             </section>
           </div>
@@ -396,46 +433,48 @@ export default function HomePage() {
 
       {/* Quick Actions for Desk Roles */}
       {isDeskRole && (
-        <section className="rounded-2xl border border-border-subtle bg-surface-card p-5 shadow-sm">
-          <h2 className="mb-3 text-sm font-semibold text-brand-900">
-            {isHi ? 'त्वरित कार्य' : 'Quick actions'}
-          </h2>
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <Link
-              to="/farmers/new"
-              className="flex min-h-12 items-center gap-2.5 rounded-xl border border-border-subtle bg-white px-4 text-sm font-semibold text-brand-900 transition hover:border-brand-300 hover:bg-brand-50"
-            >
-              <Plus className="h-4 w-4 text-brand-600" aria-hidden="true" />
-              {isHi ? 'किसान जोड़ें' : 'Add Farmer'}
-            </Link>
-            <Link
-              to="/villages"
-              className="flex min-h-12 items-center gap-2.5 rounded-xl border border-border-subtle bg-white px-4 text-sm font-semibold text-brand-900 transition hover:border-brand-300 hover:bg-brand-50"
-            >
-              <MapPin className="h-4 w-4 text-brand-600" aria-hidden="true" />
-              {isHi ? 'गांव प्रबंधित करें' : 'Manage Villages'}
-            </Link>
-            <Link
-              to="/farmers"
-              className="flex min-h-12 items-center gap-2.5 rounded-xl border border-border-subtle bg-white px-4 text-sm font-semibold text-brand-900 transition hover:border-brand-300 hover:bg-brand-50"
-            >
-              <Users className="h-4 w-4 text-brand-600" aria-hidden="true" />
-              {isHi ? 'किसान सूची देखें' : 'View Farmers'}
-            </Link>
-            {canReadUsers && (
+        <section className="rounded-xl border border-border-subtle bg-white px-4 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <span className="text-[11.5px] font-medium text-brand-900/55">
+              {isHi ? 'त्वरित कार्य' : 'Quick actions'}
+            </span>
+            <div className="flex flex-wrap items-center gap-2">
               <Link
-                to="/settings/users"
-                className="flex min-h-12 items-center gap-2.5 rounded-xl border border-border-subtle bg-white px-4 text-sm font-semibold text-brand-900 transition hover:border-brand-300 hover:bg-brand-50"
+                to="/farmers/new"
+                className="inline-flex h-8.5 items-center gap-1.5 rounded-lg border border-border-subtle bg-white px-3 text-[12.5px] font-medium text-brand-900 transition hover:border-brand-300 hover:bg-brand-50"
               >
-                <ShieldCheck className="h-4 w-4 text-brand-600" aria-hidden="true" />
-                {isHi ? 'उपयोगकर्ता एवं पहुंच' : 'Users & Access'}
-                {userCounts?.internal?.total != null ? (
-                  <span className="ml-auto rounded-full bg-brand-50 px-2 py-0.5 text-xs text-brand-700">
-                    {userCounts.internal.total}
-                  </span>
-                ) : null}
+                <Plus className="h-3.5 w-3.5 text-brand-600" aria-hidden="true" />
+                {isHi ? 'किसान जोड़ें' : 'Add Farmer'}
               </Link>
-            )}
+              <Link
+                to="/villages"
+                className="inline-flex h-8.5 items-center gap-1.5 rounded-lg border border-border-subtle bg-white px-3 text-[12.5px] font-medium text-brand-900 transition hover:border-brand-300 hover:bg-brand-50"
+              >
+                <MapPin className="h-3.5 w-3.5 text-brand-600" aria-hidden="true" />
+                {isHi ? 'गांव प्रबंधित करें' : 'Villages'}
+              </Link>
+              <Link
+                to="/bookings"
+                className="inline-flex h-8.5 items-center gap-1.5 rounded-lg border border-border-subtle bg-white px-3 text-[12.5px] font-medium text-brand-900 transition hover:border-brand-300 hover:bg-brand-50"
+              >
+                <CalendarClock className="h-3.5 w-3.5 text-brand-600" aria-hidden="true" />
+                {isHi ? 'बुकिंग कतार' : 'Bookings Queue'}
+              </Link>
+              {canReadUsers && (
+                <Link
+                  to="/settings/users"
+                  className="inline-flex h-8.5 items-center gap-1.5 rounded-lg border border-border-subtle bg-white px-3 text-[12.5px] font-medium text-brand-900 transition hover:border-brand-300 hover:bg-brand-50"
+                >
+                  <ShieldCheck className="h-3.5 w-3.5 text-brand-600" aria-hidden="true" />
+                  {isHi ? 'उपयोगकर्ता' : 'Users & Access'}
+                  {userCounts?.internal?.total != null ? (
+                    <span className="rounded bg-surface-muted px-1.5 py-0.5 text-[10.5px] font-semibold text-brand-700 tabular-nums">
+                      {userCounts.internal.total}
+                    </span>
+                  ) : null}
+                </Link>
+              )}
+            </div>
           </div>
         </section>
       )}

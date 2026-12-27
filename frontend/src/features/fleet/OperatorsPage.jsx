@@ -539,142 +539,174 @@ export default function OperatorsPage() {
           {isHi ? 'कोई ऑपरेटर नहीं मिला।' : 'No operators match your filters.'}
         </div>
       ) : (
-        <div className="grid gap-4 md:grid-cols-2">
-          {operators.map((op) => {
-            const badge = getStatusBadge(op.employmentStatus, isHi);
-            return (
-              <article
-                key={op.id}
-                className="rounded-2xl border border-border-subtle bg-surface-card p-5 shadow-sm"
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <h2 className="truncate font-semibold text-brand-900">{op.fullName}</h2>
-                    <p className="text-xs text-brand-900/65">
+        <div className="overflow-hidden rounded-xl border border-border-subtle bg-white">
+          <DataTable
+            columns={[
+              {
+                key: 'operator',
+                header: isHi ? 'ऑपरेटर' : 'Operator',
+                headerClassName: 'whitespace-nowrap',
+                render: (op) => (
+                  <div className="min-w-[180px] space-y-0.5">
+                    <p className="text-[13px] font-semibold text-brand-900">{op.fullName}</p>
+                    <p className="text-[11.5px] text-brand-900/55 tabular-nums">
                       {op.phone}
-                      {op.licenseNo ? ` · ${isHi ? 'लाइसेंस:' : 'License:'} ${op.licenseNo}` : ''}
+                      {op.licenseNo ? ` · ${op.licenseNo}` : ''}
                     </p>
-                  </div>
-                  <div className="flex flex-wrap justify-end gap-1.5">
-                    <StatusBadge tone={op.hasLogin ? 'green' : 'slate'}>
-                      {op.hasLogin ? (isHi ? 'जुड़ा खाता' : 'Linked') : isHi ? 'ऑफ़लाइन' : 'Unlinked'}
-                    </StatusBadge>
-                    <StatusBadge tone={badge.tone}>{badge.label}</StatusBadge>
-                  </div>
-                </div>
-
-                {op.hasLogin && op.linkedUser && (
-                  <p className="mt-2 text-xs text-brand-900/70">
-                    {isHi ? 'लॉगिन:' : 'Login:'} <strong>{op.linkedUser.fullName}</strong> (
-                    {op.linkedUser.phone})
-                    {op.linkedUser.phone !== op.phone && (
-                      <span className="ml-1.5 font-medium text-amber-800">
-                        · {isHi ? 'फ़ोन अलग है' : 'phone differs'}
-                      </span>
+                    {op.hasLogin && op.linkedUser && op.linkedUser.phone !== op.phone && (
+                      <p className="text-[11px] font-medium text-amber-700">
+                        {isHi ? 'लॉगिन फ़ोन अलग:' : 'Login phone differs:'} {op.linkedUser.phone}
+                      </p>
                     )}
-                  </p>
-                )}
-
-                <div className="mt-3 flex flex-wrap gap-1.5">
-                  {op.skills.length === 0 ? (
-                    <span className="text-xs text-brand-900/50">
-                      {isHi ? 'कोई कौशल दर्ज नहीं' : 'No skills assigned'}
-                    </span>
+                    {op.upcomingUnavailability.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5 pt-0.5">
+                        {op.upcomingUnavailability.map((u) => (
+                          <span
+                            key={u.id}
+                            className="inline-flex items-center gap-1 rounded bg-amber-50 px-1.5 py-0.5 text-[10.5px] font-medium text-amber-800"
+                          >
+                            {isHi ? 'छुट्टी:' : 'Leave:'} {new Date(u.startAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })}
+                            {canManage && (
+                              <button
+                                type="button"
+                                onClick={() => cancelLeaveMutation.mutate({ opId: op.id, unavailId: u.id })}
+                                className="text-red-700 hover:text-red-900"
+                                aria-label={isHi ? 'छुट्टी रद्द करें' : 'Cancel leave'}
+                              >
+                                <Trash2 className="h-3 w-3" aria-hidden="true" />
+                              </button>
+                            )}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ),
+              },
+              {
+                key: 'skills',
+                header: isHi ? 'मशीन कौशल' : 'Skills',
+                render: (op) =>
+                  op.skills.length === 0 ? (
+                    <span className="text-xs text-slate-400">—</span>
                   ) : (
-                    op.skills.map((s) => (
-                      <span
-                        key={s.categoryId}
-                        className="rounded-md bg-brand-50 px-2 py-0.5 text-[11px] font-medium text-brand-800 ring-1 ring-brand-200"
-                      >
-                        {s.name}
-                      </span>
-                    ))
-                  )}
-                </div>
-
-                {op.currentWages.length > 0 && (
-                  <p className="mt-3 text-xs text-brand-900/70">
-                    {isHi ? 'मज़दूरी:' : 'Wages:'}{' '}
-                    {op.currentWages.map((w) => `₹${w.rate}/${w.basis.toLowerCase()}`).join(' · ')}
-                  </p>
-                )}
-
-                {op.upcomingUnavailability.length > 0 && (
-                  <div className="mt-3 space-y-1 border-t border-border-subtle/70 pt-2.5">
-                    {op.upcomingUnavailability.map((u) => (
-                      <div key={u.id} className="flex items-center justify-between gap-2 text-xs text-amber-900">
-                        <span>
-                          {isHi ? 'छुट्टी:' : 'Leave:'}{' '}
-                          {new Date(u.startAt).toLocaleDateString('en-IN')} –{' '}
-                          {new Date(u.endAt).toLocaleDateString('en-IN')}
-                          {u.reason ? ` (${u.reason})` : ''}
+                    <div className="flex max-w-[260px] flex-wrap items-center gap-1">
+                      {op.skills.slice(0, 3).map((s) => (
+                        <span
+                          key={s.categoryId}
+                          className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-700"
+                        >
+                          {s.name}
                         </span>
-                        {canManage && (
+                      ))}
+                      {op.skills.length > 3 && (
+                        <span
+                          title={op.skills.slice(3).map((s) => s.name).join(', ')}
+                          className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-500"
+                        >
+                          +{op.skills.length - 3}
+                        </span>
+                      )}
+                    </div>
+                  ),
+              },
+              {
+                key: 'wages',
+                header: isHi ? 'मज़दूरी दर' : 'Wage Rate',
+                headerClassName: 'whitespace-nowrap',
+                cellClassName: 'whitespace-nowrap',
+                render: (op) =>
+                  op.currentWages.length === 0 ? (
+                    <span className="text-xs text-slate-400">—</span>
+                  ) : (
+                    <span className="text-[12.5px] font-medium text-brand-900/80 tabular-nums">
+                      {op.currentWages.map((w) => `₹${Number(w.rate)}/${w.basis === 'HOUR' ? 'hr' : w.basis === 'ACRE' ? 'ac' : 'day'}`).join(' · ')}
+                    </span>
+                  ),
+              },
+              {
+                key: 'status',
+                header: isHi ? 'स्थिति' : 'Status',
+                headerClassName: 'whitespace-nowrap',
+                cellClassName: 'whitespace-nowrap',
+                render: (op) => {
+                  const badge = getStatusBadge(op.employmentStatus, isHi);
+                  return (
+                    <div className="flex flex-col items-start gap-1">
+                      <StatusBadge tone={badge.tone}>{badge.label}</StatusBadge>
+                      <span className="text-[10.5px] text-brand-900/50">
+                        {op.hasLogin ? (isHi ? 'लॉगिन जुड़ा' : 'Login linked') : isHi ? 'ऑफ़लाइन प्रोफ़ाइल' : 'Offline profile'}
+                      </span>
+                    </div>
+                  );
+                },
+              },
+              ...(canManage
+                ? [
+                    {
+                      key: 'actions',
+                      header: isHi ? 'कार्रवाई' : 'Actions',
+                      headerClassName: 'whitespace-nowrap text-right',
+                      cellClassName: 'whitespace-nowrap text-right',
+                      render: (op) => (
+                        <div className="inline-flex items-center justify-end gap-1.5">
                           <button
                             type="button"
-                            onClick={() => cancelLeaveMutation.mutate({ opId: op.id, unavailId: u.id })}
-                            className="text-red-700 hover:underline"
-                            aria-label={isHi ? 'छुट्टी रद्द करें' : 'Cancel leave'}
+                            onClick={() => {
+                              setEditing(op);
+                              setSkillIds(op.skills.map((s) => s.categoryId));
+                              setEmpStatus(op.employmentStatus);
+                              setLicenseNo(op.licenseNo || '');
+                              setLeaveStart('');
+                              setLeaveEnd('');
+                              setLeaveReason('');
+                              setDrawerError('');
+                            }}
+                            className="inline-flex h-8 items-center gap-1 rounded-lg border border-border-subtle bg-white px-2.5 text-xs font-medium text-brand-900 transition hover:bg-surface-muted"
                           >
-                            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                            <Pencil className="h-3.5 w-3.5 text-brand-700" aria-hidden="true" />
+                            {isHi ? 'प्रबंधित करें' : 'Manage'}
                           </button>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                {canManage && (
-                  <div className="mt-4 flex flex-wrap justify-end gap-2 border-t border-border-subtle/70 pt-3">
-                    {!op.hasLogin && (
-                      <button
-                        type="button"
-                        disabled={!op.isActive}
-                        onClick={() => {
-                          setLinkTarget(op);
-                          setUserSearch(op.phone || '');
-                          setSelectedUserId(null);
-                          setIdentityConfirmed(false);
-                          setLinkError('');
-                        }}
-                        className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-brand-200 bg-brand-50 px-3 text-xs font-semibold text-brand-700 hover:bg-brand-100 disabled:opacity-60"
-                      >
-                        <Link2 className="h-3.5 w-3.5" aria-hidden="true" />
-                        {isHi ? 'लॉगिन जोड़ें' : 'Connect Login Account'}
-                      </button>
-                    )}
-                    {op.hasLogin && isOwner && (
-                      <button
-                        type="button"
-                        onClick={() => setUnlinkTarget(op)}
-                        className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border-subtle bg-white px-3 text-xs font-semibold text-red-700 hover:border-red-200 hover:bg-red-50"
-                      >
-                        <Unlink2 className="h-3.5 w-3.5" aria-hidden="true" />
-                        {isHi ? 'लॉगिन अलग करें' : 'Unlink Login'}
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditing(op);
-                        setSkillIds(op.skills.map((s) => s.categoryId));
-                        setEmpStatus(op.employmentStatus);
-                        setLicenseNo(op.licenseNo || '');
-                        setLeaveStart('');
-                        setLeaveEnd('');
-                        setLeaveReason('');
-                        setDrawerError('');
-                      }}
-                      className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border-subtle bg-white px-3 text-xs font-semibold text-brand-900 hover:bg-surface-muted"
-                    >
-                      <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-                      {isHi ? 'कौशल और छुट्टी' : 'Manage Skills & Leave'}
-                    </button>
-                  </div>
-                )}
-              </article>
-            );
-          })}
+                          {!op.hasLogin && (
+                            <button
+                              type="button"
+                              disabled={!op.isActive}
+                              onClick={() => {
+                                setLinkTarget(op);
+                                setUserSearch(op.phone || '');
+                                setSelectedUserId(null);
+                                setIdentityConfirmed(false);
+                                setLinkError('');
+                              }}
+                              title={isHi ? 'लॉगिन जोड़ें' : 'Connect login account'}
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-brand-200 bg-brand-50 text-brand-700 transition hover:bg-brand-100 disabled:opacity-50"
+                            >
+                              <Link2 className="h-3.5 w-3.5" aria-hidden="true" />
+                            </button>
+                          )}
+                          {op.hasLogin && isOwner && (
+                            <button
+                              type="button"
+                              onClick={() => setUnlinkTarget(op)}
+                              title={isHi ? 'लॉगिन अलग करें' : 'Unlink login account'}
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-transparent text-slate-400 transition hover:border-red-200 hover:bg-red-50 hover:text-red-700"
+                            >
+                              <Unlink2 className="h-3.5 w-3.5" aria-hidden="true" />
+                            </button>
+                          )}
+                        </div>
+                      ),
+                    },
+                  ]
+                : []),
+            ]}
+            rows={operators}
+            isLoading={operatorsQuery.isLoading}
+            isError={operatorsQuery.isError}
+            errorMessage={operatorsQuery.error?.message || (isHi ? 'ऑपरेटर लोड नहीं हो सके।' : 'Failed to load operators.')}
+            emptyMessage={isHi ? 'कोई ऑपरेटर नहीं मिला।' : 'No operators match your filters.'}
+            minWidthClass="min-w-[820px]"
+          />
         </div>
       )}
 

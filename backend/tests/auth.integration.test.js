@@ -68,7 +68,7 @@ describe('Auth & RBAC integration (PostgreSQL dharti_agri_test)', () => {
     }
 
     await db.query(`
-      DROP TABLE IF EXISTS payments, invoice_lines, invoices, hour_meter_readings, jobs, operator_assignments, equipment_assignments, schedule_slots, booking_status_history, bookings, booking_groups, operator_unavailability, operator_wage_rates, operator_skills, operators, rental_rates, service_requirements, rental_services, equipment, equipment_categories, master_data_audit_logs, fields, farmers, villages, auth_audit_logs, auth_sessions, role_permissions, permissions, user_roles, roles, users, schema_migrations CASCADE;
+      DROP TABLE IF EXISTS notifications, farmer_follow_ups, subsidy_claims, refund_requests, invoice_credit_notes, operator_wage_entries, tool_rentals, maintenance_parts_used, spare_part_movements, maintenance_tickets, spare_parts, fuel_stock_movements, fuel_logs, fuel_purchases, fuel_tanks, fuel_suppliers, payments, invoice_lines, invoices, hour_meter_readings, jobs, operator_assignments, equipment_assignments, schedule_slots, booking_status_history, bookings, booking_groups, operator_unavailability, operator_wage_rates, operator_skills, operators, rental_rates, service_requirements, rental_services, equipment, equipment_categories, master_data_audit_logs, fields, farmers, villages, auth_audit_logs, auth_sessions, role_permissions, permissions, user_roles, roles, users, schema_migrations CASCADE;
       DROP FUNCTION IF EXISTS set_updated_at(), prevent_row_modification() CASCADE;
     `);
 
@@ -82,6 +82,13 @@ describe('Auth & RBAC integration (PostgreSQL dharti_agri_test)', () => {
       '006_bookings_scheduling_jobs_billing.sql',
       '007_job_execution_workflow.sql',
       '008_farmer_confirm_auto_invoice_rbac_cancel.sql',
+      '009_diesel_fuel_management.sql',
+      '010_maintenance_management.sql',
+      '011_tool_rental_management.sql',
+      '012_operator_wages_management.sql',
+      '013_billing_refunds_credit_notes.sql',
+      '014_subsidy_followups.sql',
+      '015_notifications.sql',
     ]);
 
     const m2 = await runMigrations(db);
@@ -95,6 +102,13 @@ describe('Auth & RBAC integration (PostgreSQL dharti_agri_test)', () => {
       '006_bookings_scheduling_jobs_billing.sql',
       '007_job_execution_workflow.sql',
       '008_farmer_confirm_auto_invoice_rbac_cancel.sql',
+      '009_diesel_fuel_management.sql',
+      '010_maintenance_management.sql',
+      '011_tool_rental_management.sql',
+      '012_operator_wages_management.sql',
+      '013_billing_refunds_credit_notes.sql',
+      '014_subsidy_followups.sql',
+      '015_notifications.sql',
     ]);
 
     const s1 = await seedRbac(db);

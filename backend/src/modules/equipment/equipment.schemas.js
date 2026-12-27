@@ -22,6 +22,7 @@ export const createEquipmentSchema = z.object({
   brandModel: z.preprocess(emptyToNull, z.string().trim().max(120).nullable().optional()),
   status: z.enum(['IN_SERVICE', 'OUT_OF_SERVICE', 'RETIRED']).default('IN_SERVICE'),
   tracksHours: z.boolean().optional(),
+  consumesFuel: z.boolean().optional(),
   currentHours: optionalDecimalString({ min: 0, max: 1000000, label: 'Current hours', maxDecimals: 2 }),
   serviceIntervalHours: optionalDecimalString({ min: 1, max: 100000, label: 'Service interval', maxDecimals: 2 }),
   purchaseYear: z.preprocess(

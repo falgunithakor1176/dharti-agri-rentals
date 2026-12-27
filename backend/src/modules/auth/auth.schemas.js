@@ -37,3 +37,15 @@ export const changePasswordSchema = z
     message: 'New password must be different from your current password',
     path: ['newPassword'],
   });
+
+export const demoLoginSchema = z.object({
+  roleCode: z.enum(['OWNER', 'MANAGER', 'STAFF', 'OPERATOR', 'MECHANIC', 'FARMER']),
+  deviceLabel: z.string().trim().max(120).optional(),
+});
+
+// Strict schema: only preferredLanguage is self-editable (never phone, role, or verification status).
+export const updatePreferencesSchema = z
+  .object({
+    preferredLanguage: z.enum(['en', 'hi']),
+  })
+  .strict();

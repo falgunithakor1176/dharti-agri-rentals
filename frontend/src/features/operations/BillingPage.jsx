@@ -128,15 +128,35 @@ export default function BillingPage() {
     },
     {
       key: 'due',
-      header: isHi ? 'बकाया राशि' : 'Balance Due',
-      render: (i) =>
-        Number(i.balanceDue) > 0 ? (
-          <StatusBadge tone="amber">
-            ₹{Number(i.balanceDue).toLocaleString('en-IN')} {isHi ? 'बकाया' : 'due'}
-          </StatusBadge>
-        ) : (
-          <StatusBadge tone="green">{isHi ? 'पूर्ण भुगतान' : 'Paid in full'}</StatusBadge>
-        ),
+      header: isHi ? 'स्थिति / बकाया' : 'Status / Balance Due',
+      render: (i) => {
+        if (i.status === 'CANCELLED') {
+          return <StatusBadge tone="slate">{isHi ? 'रद्द' : 'Cancelled'}</StatusBadge>;
+        }
+        const due = Number(i.balanceDue || 0);
+        const paid = Number(i.paidAmount || 0);
+        const credited = Number(i.creditedAmount || 0);
+        return (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {due > 0 && paid > 0 ? (
+              <StatusBadge tone="amber">
+                {isHi ? 'आंशिक भुगतान' : 'Partially Paid'} · ₹{due.toLocaleString('en-IN')}
+              </StatusBadge>
+            ) : due > 0 ? (
+              <StatusBadge tone="red">
+                {isHi ? 'अवैतनिक' : 'Unpaid'} · ₹{due.toLocaleString('en-IN')}
+              </StatusBadge>
+            ) : (
+              <StatusBadge tone="green">{isHi ? 'पूर्ण भुगतान' : 'Paid'}</StatusBadge>
+            )}
+            {credited > 0 && (
+              <StatusBadge tone="blue">
+                {isHi ? 'क्रेडिट' : 'Credited'} ₹{credited.toLocaleString('en-IN')}
+              </StatusBadge>
+            )}
+          </div>
+        );
+      },
     },
     {
       key: 'actions',
@@ -308,6 +328,19 @@ export default function BillingPage() {
           }
           onDismiss={() => setLastReceipt(null)}
         />
+      )}
+
+      {!isDesk && (
+        <div className="rounded-2xl border border-brand-200 bg-brand-50/70 p-4 text-xs leading-relaxed text-brand-900">
+          <p className="font-semibold text-brand-900">
+            {isHi ? 'भुगतान कैसे करें (ऑफ़लाइन प्रक्रिया)' : 'How to Pay (Offline Workflow)'}
+          </p>
+          <p className="mt-1 text-brand-900/80">
+            {isHi
+              ? 'इस वातावरण में ऑनलाइन पेमेंट गेटवे सक्रिय नहीं है। कृपया नकद या UPI द्वारा धर्ती कार्यालय / स्टाफ को भुगतान करें और अपनी आधिकारिक रसीद यहां डाउनलोड करें।'
+              : 'Online payment gateway is not enabled in this environment. Pay via Cash or UPI directly to Dharti Agri Rentals staff; your official receipt will appear under Payment Receipts once recorded.'}
+          </p>
+        </div>
       )}
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">

@@ -1,30 +1,80 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
 import {
+  Bell,
   CalendarClock,
+  BarChart3,
   ChevronLeft,
   ChevronRight,
   ClipboardCheck,
+  Fuel,
   Globe,
   HardHat,
+  HelpCircle,
+  Home,
   IndianRupee,
   LayoutDashboard,
   LogOut,
   MapPin,
   Menu,
+  Package,
+  PhoneCall,
   Receipt,
+  Search,
   Sprout,
   Tractor,
+  User,
   Users,
   ShieldCheck,
+  Wrench,
   X,
 } from 'lucide-react';
 import { useAuth } from '@/features/auth/authContext';
 import { useLanguage } from '@/i18n/LanguageContext';
+import { listNotificationsRequest } from '@/features/farmerPortal/farmerPortalApi';
 
-function buildNavGroups({ hasPermission, hasRole, isHi }) {
+function buildFarmerNavGroups({ isHi, unreadCount = 0 }) {
+  return [
+    {
+      key: 'farmer-main',
+      heading: isHi ? 'किसान पोर्टल' : 'FARMER MENU',
+      items: [
+        { to: '/workspace', label: isHi ? 'होम' : 'Home', icon: Home, end: true },
+        { to: '/my-farm', label: isHi ? 'मेरा खेत' : 'My Farm', icon: Sprout, end: true },
+        { to: '/book-service', label: isHi ? 'सेवा बुक करें' : 'Book a Service', icon: Tractor, end: false },
+        { to: '/bookings', label: isHi ? 'मेरी बुकिंग' : 'My Bookings', icon: CalendarClock, end: false },
+        { to: '/jobs', label: isHi ? 'कार्य पुष्टि' : 'Confirm Work', icon: ClipboardCheck, end: false },
+        { to: '/tools', label: isHi ? 'उपकरण किराया' : 'Rent Tools', icon: Package, end: false },
+      ],
+    },
+    {
+      key: 'farmer-pay',
+      heading: isHi ? 'बिल एवं सहायता' : 'PAYMENTS & HELP',
+      items: [
+        { to: '/billing', label: isHi ? 'बिल और भुगतान' : 'Bills & Payments', icon: Receipt, end: true },
+        { to: '/billing/adjustments', label: isHi ? 'रिफंड और क्रेडिट' : 'Refunds & Credits', icon: IndianRupee, end: false },
+        {
+          to: '/notifications',
+          label: isHi ? 'सूचनाएं' : 'Notifications',
+          icon: Bell,
+          end: false,
+          badge: unreadCount > 0 ? unreadCount : null,
+        },
+        { to: '/support', label: isHi ? 'सहायता व संपर्क' : 'Help & Support', icon: HelpCircle, end: false },
+        { to: '/profile', label: isHi ? 'मेरी प्रोफ़ाइल' : 'My Profile', icon: User, end: false },
+      ],
+    },
+  ];
+}
+
+function buildNavGroups({ hasPermission, hasRole, isHi, unreadCount = 0 }) {
   const isDeskRole = hasRole('OWNER') || hasRole('MANAGER') || hasRole('STAFF');
   const isFarmerOnly = hasRole('FARMER') && !isDeskRole;
+
+  if (isFarmerOnly) {
+    return buildFarmerNavGroups({ isHi, unreadCount });
+  }
 
   const general = [
     {
@@ -108,6 +158,38 @@ function buildNavGroups({ hasPermission, hasRole, isHi }) {
       end: false,
     });
   }
+  if (isDeskRole || hasRole('OPERATOR')) {
+    operations.push({
+      to: '/fuel',
+      label: isHi ? 'डीजल एवं ईंधन' : 'Diesel & Fuel',
+      icon: Fuel,
+      end: false,
+    });
+  }
+  if (isDeskRole || hasRole('OPERATOR') || hasRole('MECHANIC')) {
+    operations.push({
+      to: '/maintenance',
+      label: isHi ? 'रखरखाव' : 'Maintenance',
+      icon: Wrench,
+      end: false,
+    });
+  }
+  if (isDeskRole || isFarmerOnly) {
+    operations.push({
+      to: '/tools',
+      label: isHi ? 'छोटे उपकरण किराया' : 'Tool Rentals',
+      icon: Package,
+      end: false,
+    });
+  }
+  if (isDeskRole) {
+    operations.push({
+      to: '/subsidy',
+      label: isHi ? 'सब्सिडी एवं फॉलो-अप' : 'Subsidy & Follow-ups',
+      icon: PhoneCall,
+      end: false,
+    });
+  }
 
   const finance = [];
   if (isDeskRole || isFarmerOnly) {
@@ -121,6 +203,28 @@ function buildNavGroups({ hasPermission, hasRole, isHi }) {
           ? 'बिलिंग एवं भुगतान'
           : 'Billing & Payments',
       icon: Receipt,
+      end: false,
+    });
+    finance.push({
+      to: '/billing/adjustments',
+      label: isHi ? 'रिफंड एवं क्रेडिट नोट' : 'Refunds & Credits',
+      icon: IndianRupee,
+      end: false,
+    });
+  }
+  if (hasRole('OWNER') || hasRole('MANAGER') || hasRole('OPERATOR')) {
+    finance.push({
+      to: '/wages',
+      label: isHi ? 'ऑपरेटर मजदूरी' : 'Operator Wages',
+      icon: HardHat,
+      end: false,
+    });
+  }
+  if (isDeskRole) {
+    finance.push({
+      to: '/reports',
+      label: isHi ? 'रिपोर्ट एवं विश्लेषण' : 'Reports & Analytics',
+      icon: BarChart3,
       end: false,
     });
   }
@@ -152,14 +256,25 @@ function buildNavGroups({ hasPermission, hasRole, isHi }) {
   ];
 }
 
-function getBreadcrumbLabel(pathname, isHi) {
-  if (pathname === '/workspace') return isHi ? 'ओवरव्यू' : 'Overview';
+function getBreadcrumbLabel(pathname, isHi, isFarmerOnly = false) {
+  if (pathname === '/workspace') return isFarmerOnly ? (isHi ? 'होम' : 'Home') : isHi ? 'ओवरव्यू' : 'Overview';
+  if (pathname.startsWith('/book-service')) return isHi ? 'सेवा बुक करें' : 'Book a Service';
+  if (pathname.startsWith('/notifications')) return isHi ? 'सूचनाएं' : 'Notifications';
+  if (pathname.startsWith('/support')) return isHi ? 'सहायता व संपर्क' : 'Help & Support';
+  if (pathname.startsWith('/profile')) return isHi ? 'मेरी प्रोफ़ाइल' : 'My Profile';
   if (pathname.startsWith('/villages')) return isHi ? 'गांव' : 'Villages';
   if (pathname.startsWith('/equipment')) return isHi ? 'उपकरण' : 'Equipment';
   if (pathname.startsWith('/services')) return isHi ? 'सेवाएं एवं दरें' : 'Services & Rates';
   if (pathname.startsWith('/operators')) return isHi ? 'ऑपरेटर' : 'Operators';
   if (pathname.startsWith('/bookings')) return isHi ? 'बुकिंग' : 'Bookings';
   if (pathname.startsWith('/jobs')) return isHi ? 'खेत कार्य' : 'Field Jobs';
+  if (pathname.startsWith('/fuel')) return isHi ? 'डीजल एवं ईंधन' : 'Diesel & Fuel';
+  if (pathname.startsWith('/maintenance')) return isHi ? 'रखरखाव' : 'Maintenance';
+  if (pathname.startsWith('/tools')) return isHi ? 'छोटे उपकरण किराया' : 'Tool Rentals';
+  if (pathname.startsWith('/wages')) return isHi ? 'ऑपरेटर मजदूरी' : 'Operator Wages';
+  if (pathname.startsWith('/subsidy')) return isHi ? 'सब्सिडी एवं फॉलो-अप' : 'Subsidy & Follow-ups';
+  if (pathname.startsWith('/reports')) return isHi ? 'रिपोर्ट एवं विश्लेषण' : 'Reports & Analytics';
+  if (pathname.startsWith('/billing/adjustments')) return isHi ? 'रिफंड एवं क्रेडिट नोट' : 'Refunds & Credits';
   if (pathname.startsWith('/billing/invoices/')) return isHi ? 'बिल दस्तावेज़' : 'Invoice Document';
   if (pathname.startsWith('/billing/payments/')) return isHi ? 'भुगतान रसीद' : 'Payment Receipt';
   if (pathname.startsWith('/billing')) return isHi ? 'बिलिंग एवं भुगतान' : 'Billing & Payments';
@@ -182,14 +297,57 @@ export default function AppShell() {
   const [collapsed, setCollapsed] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
 
-  const navGroups = buildNavGroups({ hasPermission, hasRole, isHi });
-  const currentCrumb = getBreadcrumbLabel(location.pathname, isHi);
+  const isDeskRole = hasRole('OWNER') || hasRole('MANAGER') || hasRole('STAFF');
+  const isFarmerOnly = hasRole('FARMER') && !isDeskRole;
+
+  const notifQuery = useQuery({
+    queryKey: ['notifications', { unreadOnly: true }],
+    queryFn: ({ signal }) => listNotificationsRequest({ unreadOnly: true }, { signal }),
+    enabled: isFarmerOnly,
+    staleTime: 30_000,
+  });
+  const unreadCount = isFarmerOnly ? notifQuery.data?.unreadCount ?? 0 : 0;
+
+  const [search, setSearch] = useState('');
+  const menu = useRef(null);
+  const closeMenu = () => {
+    setSearch('');
+    setMobileOpen(false);
+  };
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const dialog = menu.current;
+    const desktop = window.matchMedia('(min-width: 64rem)');
+    const resize = () => { if (desktop.matches) closeMenu(); };
+    const overflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    dialog.showModal();
+    desktop.addEventListener('change', resize);
+    return () => {
+      desktop.removeEventListener('change', resize);
+      document.body.style.overflow = overflow;
+      dialog.close();
+    };
+  }, [mobileOpen]);
+
+  const options = { hasPermission, hasRole, isHi, unreadCount };
+  const groups = buildNavGroups(options);
+  const query = search.trim().toLowerCase();
+  const aliases = query && new Map(buildNavGroups({ ...options, isHi: !isHi })
+    .flatMap(group => group.items.map(item => [item.to, item.label])));
+  const navGroups = !query ? groups : groups.map(group => ({
+    ...group,
+    items: group.items.filter(item =>
+      [item.label, aliases.get(item.to), group.heading].some(value => value?.toLowerCase().includes(query))
+    ),
+  })).filter(group => group.items.length);
+  const currentCrumb = getBreadcrumbLabel(location.pathname, isHi, isFarmerOnly);
 
   async function handleLogout() {
     setLoggingOut(true);
     try {
       await logout();
-      navigate('/login', { replace: true });
+      navigate('/login', { replace: true, state: null });
     } finally {
       setLoggingOut(false);
     }
@@ -206,7 +364,7 @@ export default function AppShell() {
         >
           <Link
             to="/"
-            onClick={() => setMobileOpen(false)}
+            onClick={closeMenu}
             className="flex min-w-0 items-center gap-2.5"
           >
             <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/12 text-white ring-1 ring-white/15">
@@ -222,7 +380,7 @@ export default function AppShell() {
           {isMobile && (
             <button
               type="button"
-              onClick={() => setMobileOpen(false)}
+              onClick={closeMenu}
               aria-label="Close menu"
               className="flex h-9 w-9 items-center justify-center rounded-lg text-white/75 hover:bg-white/10 hover:text-white"
             >
@@ -231,11 +389,37 @@ export default function AppShell() {
           )}
         </div>
 
-        <nav aria-label="Main navigation" className="sidebar-scroll flex-1 space-y-2.5 overflow-y-auto px-2.5 py-2.5">
+        {!isNarrow && (
+          <div className="mx-3 mt-3 flex shrink-0 items-center gap-2 rounded-lg border border-white/20 bg-white/10 px-3 focus-within:border-emerald-300">
+            <Search className="size-4 shrink-0 text-emerald-200" aria-hidden="true" />
+            <input
+              type="search"
+              aria-label={isHi ? 'मेन्यू खोजें' : 'Search menu'}
+              placeholder={isHi ? 'मेन्यू खोजें' : 'Search menu'}
+              value={search}
+              onChange={event => setSearch(event.target.value)}
+              onKeyDown={event => {
+                if (event.key === 'Escape' && search) {
+                  event.preventDefault();
+                  setSearch('');
+                }
+                if (event.key === 'Enter' && query && navGroups.length && !event.nativeEvent.isComposing) {
+                  navigate(navGroups[0].items[0].to);
+                  closeMenu();
+                }
+              }}
+              className="h-10 min-w-0 flex-1 bg-transparent text-base text-white outline-none placeholder:text-white/70 lg:text-sm [color-scheme:dark]"
+            />
+          </div>
+        )}
+        <nav aria-label="Main navigation" className="sidebar-scroll flex-1 space-y-3 overflow-y-auto px-2 py-3">
+          {!navGroups.length && <p role="status" className="px-3 text-sm text-white/80">
+            {isHi ? 'कोई विकल्प नहीं मिला' : 'No matching pages'}
+          </p>}
           {navGroups.map((group) => (
             <div key={group.key}>
               {!isNarrow && (
-                <p className="mb-0.5 px-3 text-[10px] font-semibold tracking-wider text-brand-200/70">
+                <p className="mb-1 px-2.5 text-[11px] font-semibold tracking-wider text-brand-200/85">
                   {group.heading}
                 </p>
               )}
@@ -248,19 +432,34 @@ export default function AppShell() {
                       to={item.to}
                       end={item.end}
                       title={isNarrow ? item.label : undefined}
-                      onClick={() => setMobileOpen(false)}
+                      onClick={closeMenu}
                       className={({ isActive }) =>
-                        `flex h-8.5 items-center rounded-lg px-3 text-[13px] font-medium transition ${
+                        `relative flex min-h-11 items-center rounded-lg px-2.5 text-sm transition lg:min-h-9 ${
                           isNarrow ? 'justify-center' : 'gap-2.5'
                         } ${
                           isActive
-                            ? 'bg-brand-600 text-white shadow-sm ring-1 ring-white/15'
-                            : 'text-white/80 hover:bg-white/10 hover:text-white'
+                            ? 'bg-white/12 font-semibold text-white'
+                            : 'font-medium text-white/70 hover:bg-white/6 hover:text-white'
                         }`
                       }
                     >
-                      <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-                      {!isNarrow && <span className="truncate">{item.label}</span>}
+                      {({ isActive }) => (
+                        <>
+                          {isActive && !isNarrow && (
+                            <span
+                              aria-hidden="true"
+                              className="absolute left-0 top-1.5 bottom-1.5 w-[2.5px] rounded-full bg-emerald-300"
+                            />
+                          )}
+                          <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                          {!isNarrow && <span className="truncate">{item.label}</span>}
+                          {!isNarrow && item.badge ? (
+                            <span className="ml-auto rounded-full bg-amber-400 px-1.5 py-0.5 text-[10px] font-bold text-brand-900">
+                              {item.badge}
+                            </span>
+                          ) : null}
+                        </>
+                      )}
                     </NavLink>
                   );
                 })}
@@ -273,7 +472,7 @@ export default function AppShell() {
           {!isMobile && (
             <button
               type="button"
-              onClick={() => setCollapsed((prev) => !prev)}
+              onClick={() => { setSearch(''); setCollapsed(prev => !prev); }}
               aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
               className={`flex h-8 w-full items-center rounded-lg px-3 text-xs font-medium text-white/70 hover:bg-white/10 hover:text-white ${
                 isNarrow ? 'justify-center' : 'gap-2.5'
@@ -328,20 +527,19 @@ export default function AppShell() {
       </aside>
 
       {mobileOpen && (
-        <div className="fixed inset-0 z-40 flex lg:hidden" role="dialog" aria-modal="true">
-          <div
-            className="fixed inset-0 bg-brand-900/50 backdrop-blur-[1px]"
-            onClick={() => setMobileOpen(false)}
-            aria-hidden="true"
-          />
-          <aside className="relative z-50 w-72 max-w-[85vw] shadow-2xl">
-            {renderSidebar(true)}
-          </aside>
-        </div>
+        <dialog
+          ref={menu}
+          aria-label={isHi ? 'मुख्य मेन्यू' : 'Main menu'}
+          onCancel={closeMenu}
+          onClick={event => { if (event.target === event.currentTarget) closeMenu(); }}
+          className="fixed inset-0 m-0 h-dvh max-h-none w-72 max-w-[85vw] border-0 p-0 shadow-2xl backdrop:bg-brand-900/50"
+        >
+          {renderSidebar(true)}
+        </dialog>
       )}
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="no-print sticky top-0 z-20 flex h-14 items-center justify-between gap-4 border-b border-border-subtle bg-surface-card/95 px-4 backdrop-blur sm:px-6">
+        <header className="no-print sticky top-0 z-20 flex h-13 items-center justify-between gap-4 border-b border-border-subtle bg-white/95 px-4 backdrop-blur sm:px-6 lg:pr-7">
           <div className="flex min-w-0 items-center gap-3">
             <button
               type="button"
@@ -360,15 +558,16 @@ export default function AppShell() {
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center gap-2.5 sm:gap-3">
+          <div className="flex shrink-0 items-center gap-3">
             <div className="hidden text-right leading-tight sm:block">
-              <p className="text-xs font-semibold text-brand-900">{user?.fullName}</p>
-              <p className="text-[11px] text-brand-900/55">{user?.phone}</p>
+              <p className="text-[12.5px] font-semibold text-brand-900">{user?.fullName}</p>
+              <p className="text-[11px] text-brand-900/50 tabular-nums">{user?.phone}</p>
             </div>
+            <span className="hidden h-5 w-px bg-border-subtle sm:block" aria-hidden="true" />
             {(user?.roles || []).map((role) => (
               <span
                 key={role}
-                className="inline-flex items-center whitespace-nowrap rounded-full bg-brand-50 px-2.5 py-0.5 text-[11px] font-semibold text-brand-700 ring-1 ring-brand-200"
+                className="inline-flex items-center whitespace-nowrap rounded bg-slate-100 px-2 py-0.5 text-[10.5px] font-semibold tracking-wide text-brand-800"
               >
                 {role}
               </span>
@@ -376,9 +575,41 @@ export default function AppShell() {
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-6xl flex-1 p-4 sm:p-6 print:max-w-none print:p-0">
+        <main className={`mx-auto w-full max-w-[1440px] flex-1 px-4 py-5 sm:px-6 lg:px-7 ${isFarmerOnly ? 'pb-24 lg:pb-6' : ''}`}>
           <Outlet />
         </main>
+
+        {isFarmerOnly && (
+          <nav
+            aria-label={isHi ? 'त्वरित मोबाइल नेविगेशन' : 'Quick mobile navigation'}
+            className="no-print fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t border-border-subtle bg-white/95 backdrop-blur lg:hidden"
+          >
+            {[
+              { to: '/workspace', icon: Home, en: 'Home', hi: 'होम', end: true },
+              { to: '/book-service', icon: Tractor, en: 'Book', hi: 'बुक', end: false },
+              { to: '/bookings', icon: CalendarClock, en: 'Bookings', hi: 'बुकिंग', end: false },
+              { to: '/jobs', icon: ClipboardCheck, en: 'Confirm', hi: 'पुष्टि', end: false },
+              { to: '/billing', icon: Receipt, en: 'Bills', hi: 'बिल', end: true },
+            ].map((tab) => {
+              const Icon = tab.icon;
+              return (
+                <NavLink
+                  key={tab.to}
+                  to={tab.to}
+                  end={tab.end}
+                  className={({ isActive }) =>
+                    `flex min-h-14 flex-col items-center justify-center gap-0.5 text-[10px] font-semibold transition ${
+                      isActive ? 'text-brand-700' : 'text-brand-900/55'
+                    }`
+                  }
+                >
+                  <Icon className="h-5 w-5" aria-hidden="true" />
+                  <span>{isHi ? tab.hi : tab.en}</span>
+                </NavLink>
+              );
+            })}
+          </nav>
+        )}
       </div>
     </div>
   );

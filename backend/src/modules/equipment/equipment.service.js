@@ -16,6 +16,7 @@ function buildAuditSnapshot(row) {
     isActive: Boolean(row.is_active),
     currentHours: row.current_hours,
     tracksHours: Boolean(row.tracks_hours),
+    consumesFuel: Boolean(row.consumes_fuel),
     serviceIntervalHours: row.service_interval_hours ?? null,
     purchaseYear: row.purchase_year ?? null,
     notes: row.notes ?? null,
@@ -54,6 +55,7 @@ function toEquipmentDto(r) {
     brandModel: r.brand_model,
     status: r.status,
     tracksHours: Boolean(r.tracks_hours),
+    consumesFuel: Boolean(r.consumes_fuel),
     currentHours: r.current_hours,
     serviceIntervalHours: r.service_interval_hours,
     purchaseYear: r.purchase_year,
@@ -128,6 +130,7 @@ export function createEquipmentService({ db }) {
         name: c.name,
         kind: c.kind,
         tracksHours: Boolean(c.tracks_hours),
+        consumesFuel: Boolean(c.consumes_fuel),
         imagePath: c.image_path,
         totalUnits: c.total_units,
         inServiceUnits: c.in_service_units,
@@ -219,18 +222,19 @@ export function createEquipmentService({ db }) {
       try {
         return await withTransaction(async (client) => {
           const { rows: catRows } = await client.query(
-            'SELECT id, tracks_hours FROM equipment_categories WHERE id = $1 AND is_active = true',
+            'SELECT id, tracks_hours, consumes_fuel FROM equipment_categories WHERE id = $1 AND is_active = true',
             [data.categoryId]
           );
           if (catRows.length === 0) {
             throw new NotFoundError('Equipment category not found', 'CATEGORY_NOT_FOUND');
           }
           const tracksHours = data.tracksHours ?? catRows[0].tracks_hours;
+          const consumesFuel = data.consumesFuel ?? catRows[0].consumes_fuel;
           const { rows: insertedRows } = await client.query(
             `INSERT INTO equipment
-               (category_id, asset_code, name, brand_model, status, tracks_hours,
+               (category_id, asset_code, name, brand_model, status, tracks_hours, consumes_fuel,
                 current_hours, service_interval_hours, purchase_year, notes, created_by, updated_by)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $12)
              RETURNING *`,
             [
               data.categoryId,
@@ -239,6 +243,7 @@ export function createEquipmentService({ db }) {
               data.brandModel ?? null,
               data.status ?? 'IN_SERVICE',
               tracksHours,
+              consumesFuel,
               data.currentHours ?? '0.00',
               data.serviceIntervalHours ?? null,
               data.purchaseYear ?? null,
@@ -287,6 +292,7 @@ export function createEquipmentService({ db }) {
           const nextBrand = patch.brandModel !== undefined ? patch.brandModel : cur.brand_model;
           const nextStatus = patch.status ?? cur.status;
           const nextTracks = patch.tracksHours ?? cur.tracks_hours;
+          const nextConsumesFuel = patch.consumesFuel ?? cur.consumes_fuel;
           const nextHours = patch.currentHours ?? cur.current_hours;
           const nextInterval =
             patch.serviceIntervalHours !== undefined ? patch.serviceIntervalHours : cur.service_interval_hours;
@@ -376,6 +382,7 @@ export function createEquipmentService({ db }) {
             isActive: Boolean(cur.is_active),
             currentHours: nextHours,
             tracksHours: Boolean(nextTracks),
+            consumesFuel: Boolean(nextConsumesFuel),
             serviceIntervalHours: nextInterval ?? null,
             purchaseYear: nextYear ?? null,
             notes: nextNotes ?? null,
@@ -390,11 +397,11 @@ export function createEquipmentService({ db }) {
           const { rows: updatedRows } = await client.query(
             `UPDATE equipment
                 SET category_id = $2, asset_code = $3, name = $4, brand_model = $5,
-                    status = $6, tracks_hours = $7, current_hours = $8,
-                    service_interval_hours = $9, purchase_year = $10, notes = $11, updated_by = $12
+                    status = $6, tracks_hours = $7, consumes_fuel = $8, current_hours = $9,
+                    service_interval_hours = $10, purchase_year = $11, notes = $12, updated_by = $13
               WHERE id = $1
               RETURNING *`,
-            [id, nextCategoryId, nextAssetCode, nextName, nextBrand, nextStatus, nextTracks, nextHours, nextInterval, nextYear, nextNotes, actorUserId]
+            [id, nextCategoryId, nextAssetCode, nextName, nextBrand, nextStatus, nextTracks, nextConsumesFuel, nextHours, nextInterval, nextYear, nextNotes, actorUserId]
           );
           const finalDiff = diffAuditSnapshots(beforeSnap, buildAuditSnapshot(updatedRows[0]));
 

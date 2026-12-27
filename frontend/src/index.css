@@ -1,24 +1,24 @@
 @import "tailwindcss";
 
 @theme {
-  /* Approved Dharti Agri Rentals Visual System */
-  --color-brand-50: #f2f7f4;
-  --color-brand-100: #e0ece6;
-  --color-brand-200: #bfd6cb;
-  --color-brand-500: #2f6f54;
-  --color-brand-600: #245943;
-  --color-brand-700: #1c4735;
-  --color-brand-800: #173b2b;
-  --color-brand-900: #172b21;
+  /* Dharti Agri Rentals — Refined Human-Crafted Design System */
+  --color-brand-50: #f3f7f4;
+  --color-brand-100: #e2ede7;
+  --color-brand-200: #c1d6ca;
+  --color-brand-500: #2b664d;
+  --color-brand-600: #1f543e;
+  --color-brand-700: #194432;
+  --color-brand-800: #143627;
+  --color-brand-900: #14231c;
 
   --color-harvest-100: #fef3c7;
-  --color-harvest-500: #d97706;
-  --color-harvest-600: #b45309;
+  --color-harvest-500: #c97310;
+  --color-harvest-600: #a55608;
 
-  --color-surface-canvas: #f5f7f4;
+  --color-surface-canvas: #f6f7f5;
   --color-surface-card: #ffffff;
-  --color-surface-muted: #edf1ec;
-  --color-border-subtle: #dce3dd;
+  --color-surface-muted: #eff2ee;
+  --color-border-subtle: #e0e5df;
 
   --font-sans: "Inter", "Noto Sans Devanagari", "Nirmala UI", system-ui, -apple-system, sans-serif;
 }
@@ -26,6 +26,7 @@
 @layer base {
   html {
     scroll-behavior: smooth;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   }
 
   html,
@@ -39,7 +40,23 @@
     color: var(--color-brand-900);
     font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
     overflow-x: hidden;
+  }
+
+  h1,
+  h2 {
+    letter-spacing: -0.02em;
+  }
+
+  button,
+  [role="button"] {
+    cursor: pointer;
+  }
+
+  button:disabled,
+  [role="button"]:disabled {
+    cursor: not-allowed;
   }
 
   :focus-visible {

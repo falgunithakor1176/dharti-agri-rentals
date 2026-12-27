@@ -37,6 +37,18 @@ import { createJobsService } from './modules/jobs/jobs.service.js';
 import { createJobsRouter } from './modules/jobs/jobs.routes.js';
 import { createBillingService } from './modules/billing/billing.service.js';
 import { createBillingRouter } from './modules/billing/billing.routes.js';
+import { createFuelService } from './modules/fuel/fuel.service.js';
+import { createFuelController } from './modules/fuel/fuel.controller.js';
+import { createFuelRouter } from './modules/fuel/fuel.routes.js';
+import { createMaintenanceService } from './modules/maintenance/maintenance.service.js';
+import { createMaintenanceRouter } from './modules/maintenance/maintenance.routes.js';
+import { createToolsService, createToolsRouter } from './modules/tools/tools.routes.js';
+import { createWagesService, createWagesRouter } from './modules/wages/wages.routes.js';
+import { createSubsidyService, createSubsidyRouter } from './modules/subsidy/subsidy.routes.js';
+import { createBillingExtensionsRouter } from './modules/billing/billingExtensions.routes.js';
+import { createReportsRouter } from './modules/reports/reports.routes.js';
+import { createNotificationsService, createNotificationsRouter } from './modules/notifications/notifications.service.js';
+import { createFarmerPortalRouter } from './modules/farmerPortal/farmerPortal.routes.js';
 
 export function createApp({ db = getPool(), env = getEnv(), logger = defaultLogger, rateLimitOptions } = {}) {
   const app = express();
@@ -163,6 +175,29 @@ export function createApp({ db = getPool(), env = getEnv(), logger = defaultLogg
   const jobsService = createJobsService({ db, billingService });
   app.use('/api/jobs', createJobsRouter({ jobsService, authenticate }));
   app.use('/api/billing', createBillingRouter({ billingService, authenticate }));
+  app.use('/api/billing', createBillingExtensionsRouter({ db, authenticate }));
+
+  const fuelService = createFuelService({ db });
+  const fuelController = createFuelController({ fuelService });
+  app.use('/api/fuel', createFuelRouter({ fuelController, authenticate }));
+
+  const maintenanceService = createMaintenanceService({ db });
+  app.use('/api/maintenance', createMaintenanceRouter({ maintenanceService, authenticate }));
+
+  const toolsService = createToolsService({ db });
+  app.use('/api/tools', createToolsRouter({ toolsService, authenticate }));
+
+  const wagesService = createWagesService({ db });
+  app.use('/api/wages', createWagesRouter({ wagesService, authenticate }));
+
+  const subsidyService = createSubsidyService({ db });
+  app.use('/api/subsidy', createSubsidyRouter({ subsidyService, authenticate }));
+
+  app.use('/api/reports', createReportsRouter({ db, authenticate }));
+
+  const notificationsService = createNotificationsService({ db });
+  app.use('/api/notifications', createNotificationsRouter({ notificationsService, authenticate }));
+  app.use('/api/farmer-portal', createFarmerPortalRouter({ db, env, authenticate }));
 
   app.use(notFoundHandler);
   app.use(errorHandler);

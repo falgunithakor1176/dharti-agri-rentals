@@ -1,6 +1,7 @@
 import { withTransaction } from '../../db/pool.js';
 import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from '../../utils/errors.js';
 import { recordMasterDataAudit } from '../audit/masterDataAudit.repository.js';
+import { createNotification, resolveFarmerUserId } from '../notifications/notifications.service.js';
 
 function makeCode(prefix) {
   const stamp = new Date().toISOString().slice(2, 10).replace(/-/g, '');
@@ -74,17 +75,19 @@ export function createBillingService({ db, env = {} }) {
 
       const { rows } = await db.query(
         `SELECT i.*,
-                b.booking_no,
+                COALESCE(b.booking_no, tr.rental_no) AS booking_no,
                 f.full_name AS farmer_name, f.phone AS farmer_phone,
                 v.name AS village_name,
-                s.name AS service_name,
-                vb.paid_amount, vb.balance_due
+                COALESCE(s.name, ts.name) AS service_name,
+                vb.paid_amount, vb.balance_due, vb.credited_amount
            FROM invoices i
            JOIN v_invoice_balance vb ON vb.invoice_id = i.id
-           JOIN bookings b ON b.id = i.booking_id
+           LEFT JOIN bookings b ON b.id = i.booking_id
+           LEFT JOIN tool_rentals tr ON tr.id = i.tool_rental_id
            JOIN farmers f ON f.id = i.farmer_id
            JOIN villages v ON v.id = f.village_id
-           JOIN rental_services s ON s.id = b.service_id
+           LEFT JOIN rental_services s ON s.id = b.service_id
+           LEFT JOIN rental_services ts ON ts.id = tr.service_id
            ${invWhere}
           ORDER BY i.id DESC LIMIT 100`,
         params
@@ -123,6 +126,7 @@ export function createBillingService({ db, env = {} }) {
           taxRate: r.tax_rate,
           taxAmount: r.tax_amount,
           totalAmount: r.total_amount,
+          creditedAmount: r.credited_amount ?? '0.00',
           paidAmount: r.paid_amount,
           balanceDue: r.balance_due,
           dueDate: r.due_date,
@@ -140,22 +144,26 @@ export function createBillingService({ db, env = {} }) {
     async getInvoiceById(id, auth = null) {
       const { rows } = await db.query(
         `SELECT i.*,
-                b.booking_no, b.requested_at AS booking_requested_at, b.preferred_date,
+                COALESCE(b.booking_no, tr.rental_no) AS booking_no,
+                b.requested_at AS booking_requested_at, b.preferred_date,
                 f.user_id AS farmer_user_id, f.is_active AS farmer_is_active,
                 f.full_name AS farmer_name, f.phone AS farmer_phone,
                 v.name AS village_name, v.block_name AS village_block_name, v.district AS village_district,
                 fl.field_name, fl.area_acres AS field_area_acres,
-                s.name AS service_name, s.billing_unit,
-                vb.paid_amount, vb.balance_due,
-                COALESCE(vdh.deposit_held, 0)::NUMERIC(12,2) AS deposit_held
+                COALESCE(s.name, ts.name) AS service_name,
+                COALESCE(s.billing_unit, ts.billing_unit) AS billing_unit,
+                vb.paid_amount, vb.balance_due, vb.credited_amount,
+                COALESCE(vdh.deposit_held, tr.deposit_collected - tr.deposit_refunded - tr.deposit_deducted, 0)::NUMERIC(12,2) AS deposit_held
            FROM invoices i
            JOIN v_invoice_balance vb ON vb.invoice_id = i.id
-           JOIN bookings b ON b.id = i.booking_id
+           LEFT JOIN bookings b ON b.id = i.booking_id
+           LEFT JOIN tool_rentals tr ON tr.id = i.tool_rental_id
            LEFT JOIN v_booking_deposit_held vdh ON vdh.booking_id = i.booking_id
            JOIN farmers f ON f.id = i.farmer_id
            JOIN villages v ON v.id = f.village_id
            LEFT JOIN fields fl ON fl.id = b.field_id
-           JOIN rental_services s ON s.id = b.service_id
+           LEFT JOIN rental_services s ON s.id = b.service_id
+           LEFT JOIN rental_services ts ON ts.id = tr.service_id
           WHERE i.id = $1`,
         [id]
       );
@@ -189,7 +197,8 @@ export function createBillingService({ db, env = {} }) {
         business: businessInfo,
         id: String(r.id),
         invoiceNo: r.invoice_no,
-        bookingId: String(r.booking_id),
+        bookingId: r.booking_id ? String(r.booking_id) : null,
+        toolRentalId: r.tool_rental_id ? String(r.tool_rental_id) : null,
         bookingNo: r.booking_no,
         bookingRequestedAt: r.booking_requested_at,
         preferredDate: r.preferred_date,
@@ -210,6 +219,7 @@ export function createBillingService({ db, env = {} }) {
         taxRate: r.tax_rate,
         taxAmount: r.tax_amount,
         totalAmount: r.total_amount,
+        creditedAmount: r.credited_amount ?? '0.00',
         paidAmount: r.paid_amount,
         balanceDue: r.balance_due,
         depositHeld: r.deposit_held,
@@ -603,14 +613,26 @@ export function createBillingService({ db, env = {} }) {
             throw new ConflictError('Payments can only be recorded against ISSUED invoices.', 'INVOICE_NOT_ISSUED');
           }
 
-          const { rows: paidRows } = await client.query(
-            `SELECT COALESCE(SUM(amount), 0)::NUMERIC(12,2) AS paid FROM payments WHERE invoice_id = $1 AND payment_kind = 'INVOICE_PAYMENT'`,
-            [invoiceId]
+          // Exact PostgreSQL NUMERIC balance subtracting BOTH payments AND issued credit notes!
+          const { rows: balCheck } = await client.query(
+            `SELECT
+               GREATEST(
+                 $2::numeric
+                 - COALESCE((SELECT SUM(cn.amount) FROM invoice_credit_notes cn WHERE cn.invoice_id = $1), 0)
+                 - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = $1 AND p.payment_kind = 'INVOICE_PAYMENT'), 0),
+                 0
+               )::NUMERIC(12,2)::text AS remaining,
+               ($3::numeric > GREATEST(
+                 $2::numeric
+                 - COALESCE((SELECT SUM(cn.amount) FROM invoice_credit_notes cn WHERE cn.invoice_id = $1), 0)
+                 - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = $1 AND p.payment_kind = 'INVOICE_PAYMENT'), 0),
+                 0
+               )) AS exceeds`,
+            [invoiceId, inv.total_amount, amountNum.toFixed(2)]
           );
-          const remaining = Number((Number(inv.total_amount) - Number(paidRows[0].paid)).toFixed(2));
-          if (amountNum > remaining + 0.001) {
+          if (balCheck[0].exceeds) {
             throw new BadRequestError(
-              `Payment amount ₹${amountNum.toFixed(2)} exceeds remaining balance ₹${remaining.toFixed(2)}.`,
+              `Payment amount ₹${amountNum.toFixed(2)} exceeds remaining balance ₹${balCheck[0].remaining}.`,
               undefined,
               'OVERPAYMENT_NOT_ALLOWED'
             );
@@ -623,6 +645,25 @@ export function createBillingService({ db, env = {} }) {
           }
           const { rows: bRows } = await client.query('SELECT farmer_id FROM bookings WHERE id = $1 FOR UPDATE', [bookingId]);
           if (bRows.length === 0) throw new NotFoundError('Booking not found', 'BOOKING_NOT_FOUND');
+          if (data.paymentKind === 'DEPOSIT_REFUND') {
+            const { rows: depRows } = await client.query(
+              `SELECT
+                 (COALESCE(SUM(amount) FILTER (WHERE payment_kind = 'DEPOSIT_RECEIVED'), 0)
+                  - COALESCE(SUM(amount) FILTER (WHERE payment_kind = 'DEPOSIT_REFUND'), 0))::NUMERIC(12,2)::text AS held,
+                 ($2::numeric > (COALESCE(SUM(amount) FILTER (WHERE payment_kind = 'DEPOSIT_RECEIVED'), 0)
+                  - COALESCE(SUM(amount) FILTER (WHERE payment_kind = 'DEPOSIT_REFUND'), 0))) AS exceeds
+               FROM payments
+               WHERE booking_id = $1`,
+              [bookingId, amountNum.toFixed(2)]
+            );
+            if (depRows[0].exceeds) {
+              throw new BadRequestError(
+                `Refund amount ₹${amountNum.toFixed(2)} exceeds deposit held ₹${depRows[0].held}.`,
+                undefined,
+                'DEPOSIT_OVER_REFUND'
+              );
+            }
+          }
           farmerId = bRows[0].farmer_id;
           invoiceId = null;
         }
@@ -653,6 +694,20 @@ export function createBillingService({ db, env = {} }) {
           action: 'PAYMENT_RECORDED',
           actorUserId,
           changes: { after: { paymentKind: data.paymentKind, method: data.method, amount: amountNum.toFixed(2), invoiceId, bookingId } },
+        });
+
+        const fUserId = await resolveFarmerUserId(client, farmerId);
+        await createNotification(client, {
+          userId: fUserId,
+          category: 'PAYMENT_RECORDED',
+          titleEn: `Payment recorded: ${inserted[0].receipt_no}`,
+          titleHi: `भुगतान दर्ज: ${inserted[0].receipt_no}`,
+          messageEn: `₹${amountNum.toFixed(2)} received via ${data.method}.`,
+          messageHi: `${data.method} द्वारा ₹${amountNum.toFixed(2)} प्राप्त हुए।`,
+          entityType: 'PAYMENT',
+          entityId: inserted[0].id,
+          linkPath: `/billing/payments/${inserted[0].id}`,
+          dedupKey: `payment:${inserted[0].id}:RECORDED`,
         });
 
         return {

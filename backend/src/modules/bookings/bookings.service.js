@@ -2,6 +2,7 @@ import { withTransaction } from '../../db/pool.js';
 import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from '../../utils/errors.js';
 import { escapeLikePattern } from '../users/users.repository.js';
 import { recordMasterDataAudit } from '../audit/masterDataAudit.repository.js';
+import { createNotification, resolveFarmerUserId } from '../notifications/notifications.service.js';
 
 function makeCode(prefix) {
   const stamp = new Date().toISOString().slice(2, 10).replace(/-/g, '');
@@ -115,6 +116,7 @@ export function createBookingsService({ db }) {
         serviceId: String(b.service_id),
         serviceCode: b.service_code,
         serviceName: b.service_name,
+        serviceImagePath: b.service_image_path || null,
         billingUnit: b.billing_unit,
         needsOperator: Boolean(b.needs_operator),
         rateId: String(b.rate_id),
@@ -159,7 +161,7 @@ export function createBookingsService({ db }) {
            f.full_name AS farmer_name, f.phone AS farmer_phone,
            v.name AS village_name,
            fl.field_name, fl.area_acres AS field_area_acres,
-           s.code AS service_code, s.name AS service_name, s.billing_unit, s.needs_operator,
+           s.code AS service_code, s.name AS service_name, s.image_path AS service_image_path, s.billing_unit, s.needs_operator,
            rr.rate AS rate_snapshot, rr.deposit_amount AS deposit_snapshot,
            cru.full_name AS cancel_requested_by_name,
            cvu.full_name AS cancel_reviewed_by_name
@@ -394,13 +396,40 @@ export function createBookingsService({ db }) {
     },
 
     async getMyBookings(userId) {
-      const { rows: farmerRows } = await db.query('SELECT id FROM farmers WHERE user_id = $1', [userId]);
+      const { rows: farmerRows } = await db.query('SELECT id FROM farmers WHERE user_id = $1 AND is_active = true', [userId]);
       if (farmerRows.length === 0) return { linked: false, bookings: [] };
       const { rows } = await db.query(
         `${BASE_SELECT} WHERE b.farmer_id = $1 ORDER BY b.created_at DESC, b.id DESC LIMIT 100`,
         [farmerRows[0].id]
       );
-      return { linked: true, bookings: await attachBookingDetails(db, rows) };
+      const dtos = await attachBookingDetails(db, rows);
+      if (dtos.length > 0) {
+        const bIds = rows.map((r) => r.id);
+        const { rows: histRows } = await db.query(
+          `SELECT booking_id, from_status, to_status, event_type, reason, created_at
+             FROM booking_status_history
+            WHERE booking_id = ANY($1::bigint[])
+            ORDER BY created_at ASC, id ASC`,
+          [bIds]
+        );
+        const histMap = new Map();
+        for (const h of histRows) {
+          const k = String(h.booking_id);
+          if (!histMap.has(k)) histMap.set(k, []);
+          histMap.get(k).push({
+            fromStatus: h.from_status,
+            toStatus: h.to_status,
+            eventType: h.event_type,
+            reason: h.reason || null,
+            createdAt: h.created_at,
+          });
+        }
+        return {
+          linked: true,
+          bookings: dtos.map((d) => ({ ...d, history: histMap.get(d.id) || [] })),
+        };
+      }
+      return { linked: true, bookings: [] };
     },
 
     async getOperatorAssignments(userId) {
@@ -650,6 +679,19 @@ export function createBookingsService({ db }) {
 
         const { rows: full } = await client.query(`${BASE_SELECT} WHERE b.id = $1`, [bookingId]);
         const [dto] = await attachBookingDetails(client, full);
+        const fUserId = await resolveFarmerUserId(client, booking.farmer_id);
+        await createNotification(client, {
+          userId: fUserId,
+          category: 'BOOKING_SCHEDULED',
+          titleEn: `Booking scheduled: ${dto.bookingNo}`,
+          titleHi: `बुकिंग शेड्यूल हुई: ${dto.bookingNo}`,
+          messageEn: `${dto.serviceName} has been scheduled with equipment and operator assignment.`,
+          messageHi: `${dto.serviceName} के लिए समय, उपकरण और ऑपरेटर तय कर दिया गया है।`,
+          entityType: 'BOOKING',
+          entityId: bookingId,
+          linkPath: '/bookings',
+          dedupKey: `booking:${bookingId}:SCHEDULED:${dto.activeSlot?.id || '0'}`,
+        });
         return dto;
       }, db);
     },
@@ -703,6 +745,19 @@ export function createBookingsService({ db }) {
 
         const { rows: full } = await client.query(`${BASE_SELECT} WHERE b.id = $1`, [bookingId]);
         const [dto] = await attachBookingDetails(client, full);
+        const fUserId = await resolveFarmerUserId(client, booking.farmer_id);
+        await createNotification(client, {
+          userId: fUserId,
+          category: 'BOOKING_RESCHEDULED',
+          titleEn: `Booking rescheduled: ${dto.bookingNo}`,
+          titleHi: `बुकिंग का समय बदला: ${dto.bookingNo}`,
+          messageEn: `Schedule updated for ${dto.serviceName}. Check My Bookings for the new slot.`,
+          messageHi: `${dto.serviceName} का नया समय तय हुआ है। मेरी बुकिंग देखें।`,
+          entityType: 'BOOKING',
+          entityId: bookingId,
+          linkPath: '/bookings',
+          dedupKey: `booking:${bookingId}:RESCHEDULED:${dto.activeSlot?.id || '0'}`,
+        });
         return dto;
       }, db);
     },
@@ -882,6 +937,19 @@ export function createBookingsService({ db }) {
         });
         const { rows: full } = await client.query(`${BASE_SELECT} WHERE b.id = $1`, [bookingId]);
         const [dto] = await attachBookingDetails(client, full);
+        const fUserId = await resolveFarmerUserId(client, b.farmer_id);
+        await createNotification(client, {
+          userId: fUserId,
+          category: 'BOOKING_CANCELLED',
+          titleEn: `Booking cancelled: ${dto.bookingNo}`,
+          titleHi: `बुकिंग रद्द हुई: ${dto.bookingNo}`,
+          messageEn: `${dto.serviceName} booking was cancelled${reason ? `: ${reason}` : '.'}`,
+          messageHi: `${dto.serviceName} की बुकिंग रद्द कर दी गई${reason ? `: ${reason}` : '।' }`,
+          entityType: 'BOOKING',
+          entityId: bookingId,
+          linkPath: '/bookings',
+          dedupKey: `booking:${bookingId}:CANCELLED`,
+        });
         return dto;
       }, db);
     },

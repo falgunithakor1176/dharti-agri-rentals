@@ -1,7 +1,7 @@
 # Dharti Agri Rentals — Master Business Workflow, Role Responsibilities & RBAC Specification
 
 **Document Role:** Canonical Approved Business & Authorization Source of Truth  
-**Status:** Approved Policy Baseline (Decisions 1–8 locked; awaiting approval of focused implementation plan before Migration `008` or source changes)  
+**Status:** All 14 Core Business Modules Implemented on `develop` (Migrations `001–014`)  
 **Branch:** `develop` (all existing uncommitted changes preserved; `main` untouched)  
 **Architecture:** Modular Monolith · React + Vite + Tailwind CSS · Node.js + Express 5 · PostgreSQL 16 (`pg`, parameterized SQL)
 
@@ -20,24 +20,24 @@ Core operational realities guiding this specification:
 
 ## 2. Original 14-Core-Module Roadmap vs. Technical Numbering
 
-> **Important:** Business module numbers (**1–14**) are distinct from technical implementation docs (`01`, `02A–02C`, ...) and PostgreSQL migration filenames (`001–008`). Existing migrations are **never** renamed or renumbered.
+> **Important:** Business module numbers (**1–14**) are distinct from technical implementation docs (`01`, `02A–02C`, ...) and PostgreSQL migration filenames (`001–014`). Existing migrations are **never** renamed or renumbered.
 
 | Core # | Business Module | Current Tech / Migration Mapping | Implementation Status |
 |---:|---|---|---|
 | **1** | **Authentication & RBAC** | `auth/`, `users/` · Migrations `001–003` | Implemented & verified |
 | **2** | **Farmer Management** *(incl. Villages & Fields)* | `villages/`, `farmers/`, `fields/` · Migration `004` | Implemented & stabilized (EN/HI, GPS map w/ clustering & outlier framing) |
 | **3** | **Equipment Management** | `equipment/`, `services/` · Migration `005` | Implemented & stabilized (transition matrix, active-assignment guard, full audit diff) |
-| **4** | **Operator Management** | `operators/` · Migration `005` | Implemented (skills, wage versions, leave GiST, 1:1 login linking, `OWNER`-only unlink) |
-| **5** | **Booking Management** | `bookings/` · Migrations `006`, `008` | Implemented (FIFO queue, priority overrides, searchable farmer picker, cancel-request/approve/reject) |
-| **6** | **Scheduling & Allocation** | `bookings/` · Migrations `006`, `007`, `008` | Implemented (GiST conflict-free allocation, IST timing rules, `allowPast` override, `CANCELLATION_PENDING` guard) |
-| **7** | **Job Management** | `jobs/` · Migrations `006`, `007`, `008` | Implemented (operator-first P0 IDOR fix, explicit assisted execution, independent `FARMER` confirm/dispute, `LEGACY_UNVERIFIED` backfill, `review-adjust`) |
-| **8** | **Diesel & Fuel Management** | Read-only design ready (next migration `009` once approved) | Read-only design phase — not yet implemented *(note: `jobs.diesel_liters` exists as completion estimate only)* |
-| **9** | **Maintenance Management** *(incl. Breakdowns & Spares)* | Planned | Not started *(permissions already seeded in `seed.js`)* |
-| **10** | **Tool Rental Management** *(Checkout, Late/Damage, Deposits)* | Planned | Not started *(deposit payment kinds already exist in `payments` table)* |
-| **11** | **Invoice & Billing** | `billing/` · Migrations `006`, `008` | Implemented (0% GST, A4 print/PDF, farmer ownership, auto-issue on confirm w/ `SAVEPOINT`, SQL `NUMERIC`, `invoice_no_seq`, `uq_invoices_booking_active`, rate immutability) |
-| **12** | **Payment Management** | `billing/` · Migration `006` | Implemented (Cash/UPI partial payments, idempotency, receipts, deposit separation, A4 printable/PDF view). *No payment gateway / refund approval workflow yet.* |
-| **13** | **Subsidy & Follow-up Management** | Planned | Not started *(40% harvester subsidy + post-harvest Straw Reaper follow-up)* |
-| **14** | **Reports & Analytics** | Partial (`HomePage.jsx` live KPIs & map) | Basic real-DB overview implemented; full profitability, utilization, village dues, EMIs, and exports planned |
+| **4** | **Operator Management** | `operators/`, `wages/` · Migrations `005`, `012` | Implemented & tested (skills, wage versions, leave GiST, 1:1 login linking, `OWNER`-only unlink, work-based wage entries, duplicate-safe generation, review/approve/pay, operator self-service `/wages`) |
+| **5** | **Booking Management** | `bookings/` · Migrations `006`, `008` | Implemented & tested (FIFO queue, priority overrides, searchable farmer picker, cancel-request/approve/reject) |
+| **6** | **Scheduling & Allocation** | `bookings/` · Migrations `006`, `007`, `008` | Implemented & tested (GiST conflict-free allocation, IST timing rules, `allowPast` override, `CANCELLATION_PENDING` guard) |
+| **7** | **Job Management** | `jobs/` · Migrations `006`, `007`, `008` | Implemented & tested (operator-first P0 IDOR fix, explicit assisted execution, independent `FARMER` confirm/dispute, `LEGACY_UNVERIFIED` backfill, `review-adjust`) |
+| **8** | **Diesel & Fuel Management** | `fuel/` · Migration `009` | Implemented & tested (direct refuels, optional depot tanks w/ WAC, normalized suppliers, credit paid/unpaid tracking, fill-to-fill consumption, `paid_at` cash flow, `PAID` purchase reversal blocked w/o refund workflow, immutable ledger) |
+| **9** | **Maintenance Management** *(incl. Breakdowns & Spares)* | `maintenance/` · Migration `010` | Implemented & tested (breakdowns, preventive hour/date alerts, mechanic assignment, separation of repair vs verification closure, spare parts WAC & immutable ledger) |
+| **10** | **Tool Rental Management** *(Checkout, Late/Damage, Deposits)* | `tools/` · Migration `011` | Implemented & tested (concurrency-safe checkout, partial/full return, late/damage fees, deposit separation, reuses shared `invoices` engine) |
+| **11** | **Invoice & Billing** | `billing/`, `billingExtensions` · Migrations `006`, `008`, `011`, `013` | Implemented & tested (0% GST, auto-issue on confirm w/ `SAVEPOINT`, tool rental invoices, A4 print/PDF, immutable credit notes, guarded cancellation) |
+| **12** | **Payment Management** | `billing/`, `billingExtensions` · Migrations `006`, `011`, `013` | Offline implemented & tested (Cash/UPI partial payments, idempotency, receipts, deposit separation, Owner-approved refund requests). *Online payment gateway BLOCKED — no provider credentials configured.* |
+| **13** | **Subsidy & Follow-up Management** | `subsidy/` · Migration `014` | Implemented & tested (user-entered subsidy claim tracking + straw reaper/farmer follow-ups; no fabricated govt schemes) |
+| **14** | **Reports & Analytics** | `reports/` · All tables | Implemented & tested (role-scoped live PostgreSQL KPIs, honest Operating Margin w/ disclaimer, machine-wise running costs, IST filters, formula-safe CSV export) |
 
 ---
 
@@ -76,10 +76,9 @@ flowchart TD
 ```
 
 ### Status: Existing vs. Proposed Steps
-- **Confirmed Implemented (Migrations `001–008`):** Steps 1, 3–14 — including operator-first + explicit assisted execution, IST rules, **independent farmer confirmation/disputes** (`CONFIRMED_BY_FARMER`, `CONFIRMED_ASSISTED`, `LEGACY_UNVERIFIED`, `DISPUTED`), `review-adjust` (resets to `PENDING`, blocked post-invoice), **auto-invoice generation on confirmation** (`SAVEPOINT` recovery for classified business errors only, SQL `NUMERIC`, `invoice_no_seq`, `uq_invoices_booking_active`, historical rate/unit immutability triggers), **booking cancellation request/approve/reject**, A4 invoice/receipt print-to-PDF, and `OWNER`-only `rates:manage` / `wages:manage` / `refunds:approve`.
-- **Designed / Next (Read-Only):** Core Module 08 — Diesel & Fuel Management (migration `009` once approved).
-- **Planned / Not Started:** Online payment gateway + webhook verification, operator assignment accept/decline (deferred), maintenance tickets, small tool checkouts, subsidy/follow-ups, full profitability analytics, and post-invoice financial credit notes.
-- **Verification Status:** Automated backend Vitest suite (`56/56` passing on `dharti_agri_test`) and `vite build` pass. **Interactive browser verification remains pending** (Chrome remote debugging unavailable in this environment).
+- **Confirmed Implemented (Migrations `001–009`):** Steps 1, 3–14 — including operator-first + explicit assisted execution, IST rules, **independent farmer confirmation/disputes** (`CONFIRMED_BY_FARMER`, `CONFIRMED_ASSISTED`, `LEGACY_UNVERIFIED`, `DISPUTED`), `review-adjust` (resets to `PENDING`, blocked post-invoice), **auto-invoice generation on confirmation** (`SAVEPOINT` recovery for classified business errors only, SQL `NUMERIC`, `invoice_no_seq`, `uq_invoices_booking_active`, historical rate/unit immutability triggers), **booking cancellation request/approve/reject**, A4 invoice/receipt print-to-PDF, `OWNER`-only `rates:manage` / `wages:manage` / `refunds:approve`, and **Core Module 08 Diesel & Fuel Management** (`009`: direct refuels, optional depot storage, WAC, normalized suppliers, credit paid/unpaid tracking, fill-to-fill consumption, financial/inventory reconciliation, immutable stock movements, and `OPERATOR` scoped logs without costs).
+- **Planned / Not Started:** Online payment gateway + webhook verification, operator assignment accept/decline (deferred), maintenance tickets (Core Module 09), small tool checkouts, full vendor AP / supplier refunds, subsidy/follow-ups, full profitability analytics, and post-invoice financial credit notes.
+- **Verification Status:** Automated backend Vitest suite (65+ tests across 8 files on `dharti_agri_test`) and `vite build` pass. **Interactive browser verification remains pending** (Chrome remote debugging unavailable in this environment).
 
 ---
 
@@ -123,9 +122,10 @@ Legend: `✅` Allowed · `🔒` Scoped to **own/assigned** record (backend objec
 | **7. Jobs** | Assisted Start / Complete on behalf | *(role guard)* | 🟡 | 🟡 | ❌ | ❌ | ❌ | ❌ | `confirmOnBehalf: true` + mandatory reason; records actor ≠ operator |
 | **7. Jobs** | Review / adjust disputed job | `jobs:adjust` | ⏳ ✅ | ⏳ ✅ | ❌ | ❌ | ❌ | ❌ | Mandatory reason + before/after audit |
 | **7. Jobs** | Farmer confirm / dispute completed work | *(planned)* | — | 🟡 investigate | 🟡 assisted offline | — | — | ⏳ 🔒 own | **Decision 2:** Separate confirmation state; never auto-confirm |
-| **8. Diesel & Fuel** | View tanks, purchases, cost reports | `fuel_logs:read` | ⏳ ✅ | ⏳ ✅ | ⏳ ops only | ⏳ 🔒 own/assigned | ❌ | ❌ | **Decision 5:** Direct + optional depot; Operator scoped only |
-| **8. Diesel & Fuel** | Record fuel fill | `fuel_logs:create` | ⏳ ✅ | ⏳ ✅ | ⏳ ✅ | ⏳ 🔒 assigned | ❌ | ❌ | Idempotent + `FOR UPDATE` tank lock |
-| **8. Diesel & Fuel** | Manual stock adjust / reverse | *(planned)* | ⏳ ✅ | ⏳ reverse | ❌ | ❌ | ❌ | ❌ | Mandatory reason + append-only movements |
+| **8. Diesel & Fuel** | View summary, reconciliation, consumption report | `fuel_logs:read` *(desk)* | ✅ (₹) | ✅ (₹) | Qty only | ❌ | ❌ | ❌ | `paid_at` cash flow vs `purchased_at` liabilities; no double-count |
+| **8. Diesel & Fuel** | Suppliers, depot tanks, stock adjustments | `fuel_suppliers:*`, `fuel_tanks:*`, `fuel_stock:adjust` | ✅ | Suppliers + Read tanks | Read only | Options only | ❌ | ❌ | D1 optional depot; D5 `OWNER`-only adjustments; D6 normalized suppliers |
+| **8. Diesel & Fuel** | Record fuel fill / depot issue | `fuel_logs:create` | ✅ | ✅ | Cash/UPI only | 🔒 assigned | ❌ | ❌ | D3: `OPERATOR` requires `receiptRef` on direct fill; `CREDIT` restricted to `OWNER`/`MANAGER` |
+| **8. Diesel & Fuel** | Bulk purchase / mark paid / reversals | `fuel_purchases:*`, `fuel_logs:reverse` | ✅ | Bulk/Paid/Log rev | ❌ | ❌ | ❌ | ❌ | Safe WAC reversal block; `PAID` reversal flags external refund check |
 | **9. Maintenance** | Report breakdown | `breakdowns:report` | ⏳ ✅ | ⏳ ✅ | ⏳ ✅ | ⏳ ✅ | ⏳ ✅ | ❌ | Triggers mechanic alert |
 | **9. Maintenance** | Log repairs / consume spares | `maintenance:manage`, `spare_parts:consume` | ⏳ ✅ | ⏳ ✅ | ❌ | ❌ | ⏳ ✅ | ❌ | Links equipment + hour meter |
 | **9. Maintenance** | Restock spares | `spare_parts:restock` | ⏳ ✅ | ⏳ ✅ | ❌ | ❌ | ❌ | ❌ | Inventory ledger |

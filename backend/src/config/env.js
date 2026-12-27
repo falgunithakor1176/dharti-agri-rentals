@@ -46,6 +46,12 @@ const envSchema = z.object({
   BUSINESS_NAME: z.string().trim().min(1).max(120).default('Dharti Agri Rentals'),
   BUSINESS_PHONE: z.string().trim().max(40).optional().default(''),
   BUSINESS_ADDRESS: z.string().trim().max(300).optional().default(''),
+
+  // Explicit hackathon/evaluator demo login switch (disabled by default!)
+  DEMO_LOGIN_ENABLED: booleanString.default(false),
+  ALLOW_PUBLIC_DEMO_MODE: booleanString.default(false),
+  DEMO_LOGIN_PASSWORD: z.string().optional().default(''),
+  DEMO_USER_PASSWORD: z.string().optional().default(''),
 });
 
 export function parseEnv(raw = process.env) {
@@ -64,9 +70,13 @@ export function parseEnv(raw = process.env) {
   if (data.COOKIE_SAME_SITE === 'none' && !data.COOKIE_SECURE) {
     throw new Error('COOKIE_SECURE must be true when COOKIE_SAME_SITE=none');
   }
+  if (data.NODE_ENV === 'production' && data.DEMO_LOGIN_ENABLED && !data.ALLOW_PUBLIC_DEMO_MODE) {
+    throw new Error('DEMO_LOGIN_ENABLED cannot be true in production without ALLOW_PUBLIC_DEMO_MODE=true');
+  }
 
   return {
     ...data,
+    demoLoginPassword: data.DEMO_LOGIN_PASSWORD || data.DEMO_USER_PASSWORD || '',
     corsOrigins: data.CORS_ORIGINS.split(',')
       .map((origin) => origin.trim())
       .filter(Boolean),

@@ -211,24 +211,30 @@ export async function seedFleetOperators(pool) {
 
   return withTransaction(async (client) => {
     const categoryIdByCode = new Map();
+    const categoryConsumesFuelByCode = new Map();
     for (const c of CATEGORIES) {
+      const consumesFuel = c.kind === 'MACHINE';
       const { rows } = await client.query(
-        `INSERT INTO equipment_categories (code, name, kind, tracks_hours, image_path)
-         VALUES ($1, $2, $3, $4, $5)
-         ON CONFLICT (code) DO UPDATE SET name = EXCLUDED.name, image_path = EXCLUDED.image_path
+        `INSERT INTO equipment_categories (code, name, kind, tracks_hours, consumes_fuel, image_path)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         ON CONFLICT (code) DO UPDATE
+           SET name = EXCLUDED.name,
+               image_path = EXCLUDED.image_path,
+               consumes_fuel = EXCLUDED.consumes_fuel
          RETURNING id`,
-        [c.code, c.name, c.kind, c.tracksHours, c.imagePath]
+        [c.code, c.name, c.kind, c.tracksHours, consumesFuel, c.imagePath]
       );
       categoryIdByCode.set(c.code, rows[0].id);
+      categoryConsumesFuelByCode.set(c.code, consumesFuel);
     }
 
     let equipmentInserted = 0;
     for (const eq of EQUIPMENT_SEED) {
       const res = await client.query(
         `INSERT INTO equipment
-           (category_id, asset_code, name, brand_model, status, tracks_hours,
+           (category_id, asset_code, name, brand_model, status, tracks_hours, consumes_fuel,
             current_hours, service_interval_hours, purchase_year, notes)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
          ON CONFLICT (upper(btrim(asset_code))) DO NOTHING`,
         [
           categoryIdByCode.get(eq.categoryCode),
@@ -237,6 +243,7 @@ export async function seedFleetOperators(pool) {
           eq.brandModel,
           eq.status,
           eq.tracksHours,
+          Boolean(categoryConsumesFuelByCode.get(eq.categoryCode)),
           eq.currentHours,
           eq.serviceIntervalHours,
           eq.purchaseYear,

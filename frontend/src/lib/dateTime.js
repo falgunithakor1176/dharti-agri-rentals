@@ -52,3 +52,21 @@ export function istDateTimeInputToIso(value) {
   const parsed = new Date(trimmed);
   return Number.isNaN(parsed.getTime()) ? '' : parsed.toISOString();
 }
+
+/**
+ * Formats an ISO timestamp for display in Asia/Kolkata (DD MMM YYYY, HH:mm IST).
+ */
+export function formatDateTimeIST(dateInput) {
+  if (!dateInput) return '—';
+  const date = dateInput instanceof Date ? dateInput : new Date(dateInput);
+  if (Number.isNaN(date.getTime())) return '—';
+  return new Intl.DateTimeFormat('en-IN', {
+    timeZone: IST_TIMEZONE,
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true,
+  }).format(date);
+}

@@ -49,6 +49,7 @@ export function buildEquipmentFormSchema({ isEdit = false, initialStatus = 'IN_S
       brandModel: z.string().trim().max(120, isHi ? 'अधिकतम 120 अक्षर।' : 'Maximum 120 characters.'),
       status: z.enum(['IN_SERVICE', 'OUT_OF_SERVICE', 'RETIRED']),
       tracksHours: z.boolean(),
+      consumesFuel: z.boolean().optional(),
       currentHours: optionalDecimal({
         min: 0,
         max: 1000000,

@@ -2,6 +2,7 @@ import { withTransaction } from '../../db/pool.js';
 import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from '../../utils/errors.js';
 import { recordMasterDataAudit } from '../audit/masterDataAudit.repository.js';
 import { isRecoverableBillingError } from '../billing/billing.service.js';
+import { createNotification, resolveFarmerUserId } from '../notifications/notifications.service.js';
 
 export const EARLY_START_GRACE_MS = 60 * 60_000;
 
@@ -187,12 +188,31 @@ export function createJobsService({ db, billingService = null }) {
 
     await client.query('SAVEPOINT auto_invoice_sp');
     try {
-      await billingService.createInvoiceFromJobOnClient(client, jobId, {
+      const invResult = await billingService.createInvoiceFromJobOnClient(client, jobId, {
         autoIssue: true,
         actorUserId,
         source,
       });
       await client.query('RELEASE SAVEPOINT auto_invoice_sp');
+      if (invResult?.invoiceId) {
+        const { rows: jf } = await client.query(
+          `SELECT b.farmer_id, b.booking_no FROM jobs j JOIN bookings b ON b.id = j.booking_id WHERE j.id = $1`,
+          [jobId]
+        );
+        const fUserId = await resolveFarmerUserId(client, jf[0]?.farmer_id);
+        await createNotification(client, {
+          userId: fUserId,
+          category: 'INVOICE_GENERATED',
+          titleEn: `Invoice ready: ${invResult.invoiceNo}`,
+          titleHi: `बिल तैयार है: ${invResult.invoiceNo}`,
+          messageEn: `Your invoice for ${jf[0]?.booking_no || 'completed work'} is now available.`,
+          messageHi: `${jf[0]?.booking_no || 'पूर्ण कार्य'} का बिल अब उपलब्ध है।`,
+          entityType: 'INVOICE',
+          entityId: invResult.invoiceId,
+          linkPath: `/billing/invoices/${invResult.invoiceId}`,
+          dedupKey: `invoice:${invResult.invoiceId}:ISSUED`,
+        });
+      }
     } catch (err) {
       // Only recover explicitly classified business/validation failures via SAVEPOINT.
       // Unexpected infrastructure, connection, deadlock, or serialization errors MUST bubble up!
@@ -461,7 +481,10 @@ export function createJobsService({ db, billingService = null }) {
       const { rows: meteredEq } = await client.query(
         `SELECT e.id, e.current_hours FROM equipment_assignments ea
          JOIN equipment e ON e.id = ea.equipment_id
-         WHERE ea.slot_id = $1 AND e.tracks_hours = true LIMIT 1`,
+         WHERE ea.slot_id = $1 AND e.tracks_hours = true
+         ORDER BY e.id ASC
+         LIMIT 1
+         FOR UPDATE OF e`,
         [job.slot_id]
       );
       if (meteredEq.length > 0) {
@@ -470,9 +493,10 @@ export function createJobsService({ db, billingService = null }) {
            VALUES ($1, $2, $3, 'JOB_END', $4)`,
           [meteredEq[0].id, jobId, endMeter, actorUserId]
         );
-        if (endMeter > Number(meteredEq[0].current_hours)) {
-          await client.query(`UPDATE equipment SET current_hours = $2 WHERE id = $1`, [meteredEq[0].id, endMeter]);
-        }
+        await client.query(
+          `UPDATE equipment SET current_hours = GREATEST(current_hours, $2::numeric) WHERE id = $1`,
+          [meteredEq[0].id, endMeter]
+        );
       }
     }
 
@@ -505,7 +529,21 @@ export function createJobsService({ db, billingService = null }) {
     });
 
     const { rows: full } = await client.query(`${JOB_SELECT} WHERE j.id = $1`, [jobId]);
-    return toJobDto(full[0]);
+    const dto = toJobDto(full[0]);
+    const fUserId = await resolveFarmerUserId(client, full[0].farmer_id);
+    await createNotification(client, {
+      userId: fUserId,
+      category: 'CONFIRMATION_REQUIRED',
+      titleEn: `Confirm completed work: ${dto.serviceName}`,
+      titleHi: `कार्य की पुष्टि करें: ${dto.serviceName}`,
+      messageEn: `Field work for ${dto.bookingNo} is complete. Please review and confirm or raise a dispute.`,
+      messageHi: `${dto.bookingNo} का खेत कार्य पूरा हो गया है। कृपया जांचकर पुष्टि करें या आपत्ति दर्ज करें।`,
+      entityType: 'JOB',
+      entityId: jobId,
+      linkPath: '/jobs',
+      dedupKey: `job:${jobId}:CONFIRM_REQUIRED`,
+    });
+    return dto;
   }
 
   return {
