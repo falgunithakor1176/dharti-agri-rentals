@@ -1,11 +1,11 @@
 import { z } from 'zod';
+import { isValidPhoneInput } from '@/lib/phone';
 
 export const loginFormSchema = z.object({
   phone: z
     .string()
     .trim()
-    .min(10, 'Enter a valid 10-digit phone number')
-    .max(20, 'Phone number is too long'),
+    .refine(isValidPhoneInput, 'Enter a valid 10-digit Indian mobile number starting with 6–9'),
   password: z.string().min(1, 'Password is required'),
 });
 
@@ -15,8 +15,7 @@ export const registerFarmerFormSchema = z
     phone: z
       .string()
       .trim()
-      .min(10, 'Enter a valid 10-digit mobile number')
-      .max(20, 'Phone number is too long'),
+      .refine(isValidPhoneInput, 'Enter a valid 10-digit Indian mobile number starting with 6–9'),
     villageName: z.string().trim().min(2, 'Village name is required').max(120),
     password: z.string().min(10, 'Password must be at least 10 characters').max(128),
     confirmPassword: z.string().min(1, 'Please confirm your password'),
@@ -52,7 +51,10 @@ export const EMPLOYEE_ROLE_OPTIONS = [
 
 export const createUserFormSchema = z.object({
   fullName: z.string().trim().min(2, 'Full name is required').max(150),
-  phone: z.string().trim().min(10, 'Enter a valid 10-digit mobile number').max(20),
+  phone: z
+    .string()
+    .trim()
+    .refine(isValidPhoneInput, 'Enter a valid 10-digit Indian mobile number starting with 6–9'),
   email: z.string().trim().email('Enter a valid email').optional().or(z.literal('')),
   preferredLanguage: z.enum(['en', 'hi']).default('en'),
   roleCode: z.enum(['MANAGER', 'STAFF', 'OPERATOR', 'MECHANIC'], {

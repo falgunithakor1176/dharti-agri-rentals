@@ -38,8 +38,8 @@ export default function Pagination({
   const pageNumbers = buildPageNumbers(page, totalPages);
 
   return (
-    <div className="flex flex-col items-center justify-between gap-3 border-t border-border-subtle px-5 py-3.5 text-xs text-brand-900/75 md:flex-row">
-      <div className="flex flex-wrap items-center justify-center gap-3 sm:justify-start">
+    <div className="flex flex-col items-center justify-between gap-3 border-t border-border-subtle bg-slate-50/50 px-4 py-2.5 text-xs text-brand-900/65 md:flex-row">
+      <div className="flex flex-wrap items-center justify-center gap-3 sm:justify-start tabular-nums">
         <p>
           Showing <span className="font-semibold text-brand-900">{start}</span>–
           <span className="font-semibold text-brand-900">{end}</span> of{' '}

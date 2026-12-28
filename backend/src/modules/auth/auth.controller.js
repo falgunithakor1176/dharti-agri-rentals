@@ -1,5 +1,6 @@
 import { getRefreshCookieOptions } from '../../utils/tokens.js';
-import { ForbiddenError } from '../../utils/errors.js';
+import { AppError, ForbiddenError } from '../../utils/errors.js';
+import { DEMO_PERSONAS, DEMO_PERSONA_BY_ROLE } from '../../db/seedDemoPersonas.js';
 
 function assertTrustedOrigin(req, env) {
   const secFetchSite = req.get('sec-fetch-site');
@@ -132,6 +133,68 @@ export function createAuthController({ authService, env }) {
           roles: req.auth.roles,
           permissions: req.auth.permissions,
         },
+      });
+    },
+
+    async updatePreferences(req, res) {
+      const updated = await authService.updatePreferences({
+        userId: req.auth.userId,
+        preferredLanguage: req.validatedBody.preferredLanguage,
+      });
+      res.status(200).json(updated);
+    },
+
+    async demoAccounts(_req, res) {
+      if (!env.DEMO_LOGIN_ENABLED) {
+        res.status(200).json({ enabled: false, personas: [] });
+        return;
+      }
+      // Never expose phone numbers, passwords, hashes, or emails!
+      res.status(200).json({
+        enabled: true,
+        personas: DEMO_PERSONAS.map((p) => ({
+          roleCode: p.roleCode,
+          labelEn: p.labelEn,
+          labelHi: p.labelHi,
+          descEn: p.descEn,
+          descHi: p.descHi,
+        })),
+      });
+    },
+
+    async demoLogin(req, res) {
+      if (!env.DEMO_LOGIN_ENABLED) {
+        throw new ForbiddenError('Demo login is disabled in this environment.', 'DEMO_LOGIN_DISABLED');
+      }
+      if (!env.demoLoginPassword) {
+        throw new AppError(503, 'DEMO_LOGIN_NOT_CONFIGURED', 'Demo login password is not configured on the server.');
+      }
+
+      const { roleCode, deviceLabel } = req.validatedBody;
+      const persona = DEMO_PERSONA_BY_ROLE.get(roleCode);
+      if (!persona) {
+        throw new ForbiddenError('Unknown demo persona.', 'INVALID_DEMO_ROLE');
+      }
+
+      // Routes strictly through normal authService.login (bcrypt hash verify, JWT, session row, audit log!)
+      const result = await authService.login({
+        phone: persona.phone,
+        password: env.demoLoginPassword,
+        deviceLabel: deviceLabel || `Demo Evaluator (${roleCode})`,
+        ipAddress: req.ip || null,
+        userAgent: req.get('user-agent') || null,
+      });
+
+      res.cookie(
+        env.REFRESH_COOKIE_NAME,
+        result.refreshToken,
+        getRefreshCookieOptions(env, result.refreshExpiresAt)
+      );
+
+      res.status(200).json({
+        accessToken: result.accessToken,
+        user: result.user,
+        demoMode: true,
       });
     },
   };

@@ -9,6 +9,10 @@
     "migrate": "node src/db/runMigrate.js",
     "seed": "node src/db/seed.js",
     "seed:demo": "node src/db/seedDemo.js",
+    "seed:tools": "node --env-file=.env src/db/seedTools.js",
+    "seed:schedule": "node --env-file=.env src/db/seedSchedule.js",
+    "seed:master-data": "node src/db/seedMasterData.js",
+    "seed:fleet": "node src/db/seedFleetOperators.js",
     "bootstrap:owner": "node src/db/bootstrapOwner.js",
     "test": "vitest run"
   },

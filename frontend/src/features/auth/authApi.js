@@ -14,6 +14,17 @@ export function loginRequest({ phone, password, deviceLabel }) {
   });
 }
 
+export function getDemoAccountsRequest() {
+  return apiRequest('/api/auth/demo-accounts');
+}
+
+export function demoLoginRequest({ roleCode, deviceLabel }) {
+  return apiRequest('/api/auth/demo-login', {
+    method: 'POST',
+    body: { roleCode, deviceLabel },
+  });
+}
+
 export function changePasswordRequest(data) {
   return apiRequest('/api/auth/change-password', {
     method: 'POST',

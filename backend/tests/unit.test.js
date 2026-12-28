@@ -44,16 +44,25 @@ const testEnv = {
 describe('normalizePhone', () => {
   it('normalizes 10-digit Indian numbers, spaces, hyphens, and leading 0 to E.164', () => {
     expect(normalizePhone('9876543210')).toBe('+919876543210');
+    expect(normalizePhone('6876543210')).toBe('+916876543210');
+    expect(normalizePhone('7876543210')).toBe('+917876543210');
+    expect(normalizePhone('8876543210')).toBe('+918876543210');
     expect(normalizePhone(' 98765 43210 ')).toBe('+919876543210');
     expect(normalizePhone('098765-43210')).toBe('+919876543210');
     expect(normalizePhone('91 9876543210')).toBe('+919876543210');
     expect(normalizePhone('+91 98765-43210')).toBe('+919876543210');
+    expect(normalizePhone('+14155551234')).toBe('+14155551234');
   });
 
-  it('rejects empty or invalid phone numbers', () => {
+  it('rejects empty, malformed, and Indian mobile numbers not starting with 6–9', () => {
     expect(() => normalizePhone('')).toThrow(BadRequestError);
     expect(() => normalizePhone('12345')).toThrow(BadRequestError);
     expect(() => normalizePhone('abc')).toThrow(BadRequestError);
+    expect(() => normalizePhone('0123456789')).toThrow(BadRequestError);
+    expect(() => normalizePhone('5876543210')).toThrow(BadRequestError);
+    expect(() => normalizePhone('05876543210')).toThrow(BadRequestError);
+    expect(() => normalizePhone('915876543210')).toThrow(BadRequestError);
+    expect(() => normalizePhone('+915876543210')).toThrow(BadRequestError);
   });
 });
 
@@ -246,6 +255,12 @@ describe('classifyUserSearch index routing', () => {
     expect(classifyUserSearch('')).toEqual({ kind: 'none' });
     expect(classifyUserSearch('42')).toEqual({ kind: 'id', id: '42' });
     expect(classifyUserSearch('#15')).toEqual({ kind: 'id', id: '15' });
+    expect(classifyUserSearch('#12345')).toEqual({ kind: 'id', id: '12345' });
+    expect(classifyUserSearch('930000')).toEqual({
+      kind: 'phone_partial',
+      id: '930000',
+      pattern: '%930000%',
+    });
     expect(classifyUserSearch('92000 00099')).toEqual({
       kind: 'phone_exact',
       phone: '+919200000099',

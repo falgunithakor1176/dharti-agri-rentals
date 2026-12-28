@@ -1,7 +1,13 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { setAccessToken, setOnSessionLost } from '@/lib/apiClient';
-import { changePasswordRequest, loginRequest, logoutRequest, refreshRequest } from './authApi';
+import {
+  changePasswordRequest,
+  demoLoginRequest,
+  loginRequest,
+  logoutRequest,
+  refreshRequest,
+} from './authApi';
 
 const AuthContext = createContext(null);
 
@@ -53,23 +59,45 @@ export function AuthProvider({ children }) {
     };
   }, [clearAuthState]);
 
-  const login = useCallback(async ({ phone, password }) => {
-    const data = await loginRequest({
-      phone,
-      password,
-      deviceLabel: typeof navigator !== 'undefined' ? navigator.userAgent.slice(0, 80) : undefined,
-    });
-    setAccessToken(data.accessToken);
-    setUser(data.user);
-    return data.user;
-  }, []);
+  const login = useCallback(
+    async ({ phone, password }) => {
+      const data = await loginRequest({
+        phone,
+        password,
+        deviceLabel: typeof navigator !== 'undefined' ? navigator.userAgent.slice(0, 80) : undefined,
+      });
+      queryClient.clear();
+      setAccessToken(data.accessToken);
+      setUser(data.user);
+      return data.user;
+    },
+    [queryClient]
+  );
 
-  const changePassword = useCallback(async (payload) => {
-    const data = await changePasswordRequest(payload);
-    setAccessToken(data.accessToken);
-    setUser(data.user);
-    return data.user;
-  }, []);
+  const demoLogin = useCallback(
+    async (roleCode) => {
+      const data = await demoLoginRequest({
+        roleCode,
+        deviceLabel: typeof navigator !== 'undefined' ? `Demo ${roleCode} · ${navigator.userAgent.slice(0, 48)}` : undefined,
+      });
+      queryClient.clear();
+      setAccessToken(data.accessToken);
+      setUser(data.user);
+      return data.user;
+    },
+    [queryClient]
+  );
+
+  const changePassword = useCallback(
+    async (payload) => {
+      const data = await changePasswordRequest(payload);
+      queryClient.clear();
+      setAccessToken(data.accessToken);
+      setUser(data.user);
+      return data.user;
+    },
+    [queryClient]
+  );
 
   const logout = useCallback(async () => {
     try {
@@ -95,13 +123,14 @@ export function AuthProvider({ children }) {
       isAuthenticated: Boolean(user),
       isBootstrapping,
       login,
+      demoLogin,
       changePassword,
       logout,
       hasPermission,
       hasAnyPermission,
       hasRole,
     }),
-    [user, isBootstrapping, login, changePassword, logout, hasPermission, hasAnyPermission, hasRole]
+    [user, isBootstrapping, login, demoLogin, changePassword, logout, hasPermission, hasAnyPermission, hasRole]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

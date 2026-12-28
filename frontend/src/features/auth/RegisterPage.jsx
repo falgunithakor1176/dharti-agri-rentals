@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { Link } from 'react-router-dom';
-import { AlertCircle, ArrowLeft, CheckCircle2, Globe, Loader2, Tractor } from 'lucide-react';
+import { AlertCircle, ArrowLeft, CheckCircle2, Eye, EyeOff, Globe, Loader2, Tractor } from 'lucide-react';
 import { registerFarmerRequest } from './authApi';
 import { registerFarmerFormSchema } from './authSchemas';
 import { useLanguage } from '@/i18n/LanguageContext';
@@ -11,6 +11,8 @@ export default function RegisterPage() {
   const { lang, setLang, t } = useLanguage();
   const [serverError, setServerError] = useState(null);
   const [submittedFarmer, setSubmittedFarmer] = useState(null);
+  const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
 
   const {
     register,
@@ -147,7 +149,7 @@ export default function RegisterPage() {
                     id="reg-phone"
                     type="tel"
                     inputMode="tel"
-                    autoComplete="username"
+                    autoComplete="tel-national"
                     placeholder={t.register.phonePlaceholder}
                     className="h-11 w-full bg-white px-3 text-sm text-brand-900 placeholder:text-slate-400 focus:outline-none"
                     {...register('phone')}
@@ -186,14 +188,30 @@ export default function RegisterPage() {
                 >
                   {t.register.password}
                 </label>
-                <input
-                  id="reg-password"
-                  type="password"
-                  autoComplete="new-password"
-                  placeholder={t.register.passwordPlaceholder}
-                  className="h-11 w-full rounded-xl border border-border-subtle bg-white px-3.5 text-sm text-brand-900 placeholder:text-slate-400 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/20"
-                  {...register('password')}
-                />
+                <div className="relative">
+                  <input
+                    id="reg-password"
+                    type={showPassword ? 'text' : 'password'}
+                    autoComplete="new-password"
+                    placeholder={t.register.passwordPlaceholder}
+                    aria-invalid={Boolean(errors.password)}
+                    className="h-11 w-full rounded-xl border border-border-subtle bg-white pl-3.5 pr-11 text-sm text-brand-900 placeholder:text-slate-400 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/20"
+                    {...register('password')}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    aria-label={showPassword ? t.login.hidePassword : t.login.showPassword}
+                    aria-pressed={showPassword}
+                    className="absolute right-2 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg text-slate-500 hover:bg-surface-muted hover:text-brand-900 focus:outline-none focus:ring-2 focus:ring-brand-600/30"
+                  >
+                    {showPassword ? (
+                      <EyeOff className="h-4 w-4" aria-hidden="true" />
+                    ) : (
+                      <Eye className="h-4 w-4" aria-hidden="true" />
+                    )}
+                  </button>
+                </div>
                 {errors.password && (
                   <p className="mt-1 text-xs font-medium text-red-600">{errors.password.message}</p>
                 )}
@@ -206,14 +224,38 @@ export default function RegisterPage() {
                 >
                   {t.register.confirmPassword}
                 </label>
-                <input
-                  id="reg-confirm"
-                  type="password"
-                  autoComplete="new-password"
-                  placeholder={t.register.confirmPasswordPlaceholder}
-                  className="h-11 w-full rounded-xl border border-border-subtle bg-white px-3.5 text-sm text-brand-900 placeholder:text-slate-400 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/20"
-                  {...register('confirmPassword')}
-                />
+                <div className="relative">
+                  <input
+                    id="reg-confirm"
+                    type={showConfirmPassword ? 'text' : 'password'}
+                    autoComplete="new-password"
+                    placeholder={t.register.confirmPasswordPlaceholder}
+                    aria-invalid={Boolean(errors.confirmPassword)}
+                    className="h-11 w-full rounded-xl border border-border-subtle bg-white pl-3.5 pr-11 text-sm text-brand-900 placeholder:text-slate-400 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/20"
+                    {...register('confirmPassword')}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowConfirmPassword((prev) => !prev)}
+                    aria-label={
+                      showConfirmPassword
+                        ? lang === 'hi'
+                          ? 'पुष्टि पासवर्ड छिपाएं'
+                          : 'Hide confirm password'
+                        : lang === 'hi'
+                          ? 'पुष्टि पासवर्ड दिखाएं'
+                          : 'Show confirm password'
+                    }
+                    aria-pressed={showConfirmPassword}
+                    className="absolute right-2 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg text-slate-500 hover:bg-surface-muted hover:text-brand-900 focus:outline-none focus:ring-2 focus:ring-brand-600/30"
+                  >
+                    {showConfirmPassword ? (
+                      <EyeOff className="h-4 w-4" aria-hidden="true" />
+                    ) : (
+                      <Eye className="h-4 w-4" aria-hidden="true" />
+                    )}
+                  </button>
+                </div>
                 {errors.confirmPassword && (
                   <p className="mt-1 text-xs font-medium text-red-600">
                     {errors.confirmPassword.message}

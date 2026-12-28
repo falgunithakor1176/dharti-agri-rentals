@@ -8,6 +8,8 @@ const booleanString = z
   .transform((val) => val === 'true');
 
 const envSchema = z.object({
+  RAZORPAY_KEY_ID: z.string().trim().optional(),
+  RAZORPAY_KEY_SECRET: z.string().trim().optional(),
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().min(1).max(65535).default(4000),
   LOG_LEVEL: z
@@ -41,6 +43,17 @@ const envSchema = z.object({
   AUTH_LOCKOUT_MINUTES: z.coerce.number().int().min(1).max(1440).default(15),
   AUTH_RATE_LIMIT_WINDOW_MS: z.coerce.number().int().min(1000).default(900000),
   AUTH_RATE_LIMIT_MAX: z.coerce.number().int().min(1).max(1000).default(20),
+
+  // Optional business identity displayed on invoices & payment receipts (never fabricated when blank)
+  BUSINESS_NAME: z.string().trim().min(1).max(120).default('Dharti Agri Rentals'),
+  BUSINESS_PHONE: z.string().trim().max(40).optional().default(''),
+  BUSINESS_ADDRESS: z.string().trim().max(300).optional().default(''),
+
+  // Explicit hackathon/evaluator demo login switch (disabled by default!)
+  DEMO_LOGIN_ENABLED: booleanString.default(false),
+  ALLOW_PUBLIC_DEMO_MODE: booleanString.default(false),
+  DEMO_LOGIN_PASSWORD: z.string().optional().default(''),
+  DEMO_USER_PASSWORD: z.string().optional().default(''),
 });
 
 export function parseEnv(raw = process.env) {
@@ -59,9 +72,13 @@ export function parseEnv(raw = process.env) {
   if (data.COOKIE_SAME_SITE === 'none' && !data.COOKIE_SECURE) {
     throw new Error('COOKIE_SECURE must be true when COOKIE_SAME_SITE=none');
   }
+  if (data.NODE_ENV === 'production' && data.DEMO_LOGIN_ENABLED && !data.ALLOW_PUBLIC_DEMO_MODE) {
+    throw new Error('DEMO_LOGIN_ENABLED cannot be true in production without ALLOW_PUBLIC_DEMO_MODE=true');
+  }
 
   return {
     ...data,
+    demoLoginPassword: data.DEMO_LOGIN_PASSWORD || data.DEMO_USER_PASSWORD || '',
     corsOrigins: data.CORS_ORIGINS.split(',')
       .map((origin) => origin.trim())
       .filter(Boolean),

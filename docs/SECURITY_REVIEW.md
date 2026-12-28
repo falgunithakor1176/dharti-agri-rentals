@@ -98,3 +98,17 @@
 3. **Why escape `%` and `_` in `ILIKE` even with parameterized SQL?** Parameterization prevents SQL injection (altering query structure), *not* LIKE-pattern wildcard expansion. Escaping `\%` and `\_` ensures searching `"%"` matches a literal percent sign instead of scanning and returning every row.
 4. **Why verify `iss` and `aud` on JWTs even with a strong secret?** If another internal tool or future service ever shares a signing key, `iss`/`aud` stops a token minted for Service B from being accepted by Service A.
 5. **Why not run `npm audit fix --force` on the `nodemon` warning?** `nodemon` is a local dev-only file watcher never shipped to production; `--force` introduces breaking version downgrades (`nodemon@3.1.11`) without reducing production attack surface.
+
+---
+
+## 7. Addendum — Priority 0 Job-Level Authorization & Operator Account Linking (2026-12-27)
+
+### Findings Fixed
+| ID | Severity | Area | Finding & Fix |
+|---|---|---|---|
+| `SEC-F11` | **High** | Object-Level Authorization (IDOR) | `OPERATOR` requests against `/api/jobs`, `/api/jobs/:id`, `/api/jobs/start`, `/api/jobs/:id/complete`, `/api/bookings/operator-assignments`, and `/api/operators/me` lacked transactional ownership and active-profile enforcement. **Fixed** by adding `isDeskUser()` and `assertOperatorAssignedToSlot()` in `backend/src/modules/jobs/jobs.service.js` (locks `operators WHERE user_id = $1 FOR SHARE`, validates `is_active = true`, `employment_status <> 'INACTIVE'`, and active `operator_assignments` inside the mutation transaction), passing `req.auth` from `jobs.routes.js`, and filtering eligible active profiles in `bookings.service.js` (`getOperatorAssignments`) and `operators.service.js` (`getMyOperatorProfile`). |
+| `SEC-F12` | **Medium** | Operator Account Linking Integrity | Added safe 1:1 linking (`GET /api/operators/unlinked-users`, `POST /api/operators/from-user`, `POST /api/operators/:id/link-user`, `DELETE /api/operators/:id/link-user`) with active `OPERATOR`-role checks, explicit `identityConfirmed: true`, no automatic phone-based linking, no overwriting of mismatched phones/names, `OWNER`-only unlink with mandatory `reason`, `409 OPERATOR_HAS_ACTIVE_JOB` block during `IN_PROGRESS` jobs, strict deadlock-free lock order (`users FOR NO KEY UPDATE -> operators FOR UPDATE`, preventing an FK `FOR KEY SHARE` deadlock against concurrent `startJob` inserts caught by regression tests), specific `23505` constraint mapping, and append-only `master_data_audit_logs` records (`OPERATOR_CREATED_FROM_USER`, `OPERATOR_LINKED_USER`, `OPERATOR_UNLINKED_USER`). |
+
+### Verification Notes
+- Automated regression tests added in `backend/tests/workflow.integration.test.js` (IDOR, unlinked, inactive, `IN_PROGRESS` unlink block, concurrent `startJob` vs `unlinkUser` race, immediate JWT revocation on unlink) and `backend/tests/fleetOperators.integration.test.js` (eligibility filters, negative linking checks, phone-mismatch non-overwrite, Race A & Race B concurrency, `OWNER`-only unlink, audit log verification).
+- Interactive browser E2E testing remains pending (Chrome remote debugging unavailable in the test environment).

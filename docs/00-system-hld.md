@@ -77,24 +77,26 @@ flowchart TD
 
 ---
 
-## 4. Module Roadmap (Gated Documentation & Build Order)
+## 4. Module Roadmap (Canonical 14-Core-Module Roadmap)
 
-| # | Module | HLD | LLD | Implementation Status |
-|---|---|---|---|---|
-| 01 | **Authentication & RBAC** | [01-auth-rbac-hld.md](modules/01-auth-rbac-hld.md) | [01-auth-rbac-lld.md](modules/01-auth-rbac-lld.md) | DB & Backend written (pending review & DB run); Frontend pending |
-| 02 | Villages, Farmers & Fields | Planned | Planned | Not started |
-| 03 | Fleet, Equipment, Services & Rates | Planned | Planned | Not started |
-| 04 | Operators, Skills & Leave | Planned | Planned | Not started |
-| 05 | Bookings, Groups & Fair Queue | Planned | Planned | Not started |
-| 06 | Scheduling & Travel Buffers | Planned | Planned | Not started |
-| 07 | Field Jobs, Meters, Fuel & Follow-Ups | Planned | Planned | Not started |
-| 08 | Small Tools & Deposits | Planned | Planned | Not started |
-| 09 | Maintenance, Breakdowns & Spare Parts | Planned | Planned | Not started |
-| 10 | Billing, Payments, Refunds & Dues | Planned | Planned | Not started |
-| 11 | Operator Wages | Planned | Planned | Not started |
-| 12 | Financing (EMIs), Subsidy & Analytics | Planned | Planned | Not started |
+See [BUSINESS_WORKFLOW_AND_RBAC.md](BUSINESS_WORKFLOW_AND_RBAC.md) for the approved organizational responsibilities, master RBAC matrix, and locked business decisions. Existing technical doc IDs and migrations (`001–007`) are preserved without renumbering.
 
-*(Each module will get its own `<NN>-<module>-hld.md` and `<NN>-<module>-lld.md` before implementation.)*
+| Core # | Business Module | Tech Docs / Migrations | Implementation Status |
+|---:|---|---|---|
+| **1** | **Authentication & RBAC** | [01-auth-rbac-hld.md](modules/01-auth-rbac-hld.md) · [LLD](modules/01-auth-rbac-lld.md) · `001–003` | Implemented & verified |
+| **2** | **Farmer Management** *(Villages & Fields)* | [02a-villages-farmers-fields-hld.md](modules/02a-villages-farmers-fields-hld.md) · [LLD](modules/02a-villages-farmers-fields-lld.md) · `004` | Stabilized (EN/HI, GPS map w/ clustering & outlier framing) |
+| **3** | **Equipment Management** *(Fleet & Rates)* | [02b-fleet-equipment-hld-lld.md](modules/02b-fleet-equipment-hld-lld.md) · `005` | Stabilized (transition matrix, active assignment guard, full audit diff) |
+| **4** | **Operator Management** *(Skills & Leave)* | [02c-operators-hld-lld.md](modules/02c-operators-hld-lld.md) · `005` | Implemented (1:1 login linking, `OWNER`-only unlink) |
+| **5** | **Booking Management** | `bookings/` · `006`, `008` | Implemented (FIFO queue, priority override, searchable picker, cancel-request/approve/reject) |
+| **6** | **Scheduling & Allocation** | `bookings/` · `006`, `007`, `008` | Implemented (GiST conflict-free allocation, IST rules, `allowPast`, `CANCELLATION_PENDING` guard) |
+| **7** | **Job Management** | `jobs/` · `006`, `007`, `008` | Implemented (P0 IDOR fix, operator-first + assisted, independent `FARMER` confirm/dispute, `review-adjust`) |
+| **8** | **Diesel & Fuel Management** | Read-only design ready (`009` next) | Not started (`jobs.diesel_liters` completion estimate only) |
+| **9** | **Maintenance Management** *(Breakdowns & Spares)* | Planned | Not started |
+| **10** | **Tool Rental Management** *(Deposits & Fees)* | Planned | Not started |
+| **11** | **Invoice & Billing** | `billing/` · `006`, `008` | Implemented (0% GST, A4 print/PDF, farmer ownership, auto-issue w/ `SAVEPOINT`, `NUMERIC`, seq, rate immutability) |
+| **12** | **Payment Management** | `billing/` · `006` | Implemented (Cash/manual UPI, partial payments, idempotency, A4 receipts; refunds pending) |
+| **13** | **Subsidy & Follow-up Management** | Planned | Not started |
+| **14** | **Reports & Analytics** | Partial (`HomePage.jsx` live DB KPIs & map) | Basic real-DB overview implemented; full P&L/exports planned |
 
 ---
 

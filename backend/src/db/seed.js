@@ -73,8 +73,18 @@ export const PERMISSIONS = [
   { code: 'jobs:execute', module: 'jobs', description: 'Log field execution, photos, and assisted farmer confirmation' },
   { code: 'jobs:adjust', module: 'jobs', description: 'Adjust disputed downtime or billable hours' },
   { code: 'meter_readings:create', module: 'jobs', description: 'Record equipment hour meter readings' },
-  { code: 'fuel_logs:read', module: 'fuel', description: 'View diesel fill logs' },
+  { code: 'fuel_logs:read', module: 'fuel', description: 'View diesel fill logs (scoped for operators)' },
   { code: 'fuel_logs:create', module: 'fuel', description: 'Record machine and job diesel fills' },
+  { code: 'fuel_logs:reverse', module: 'fuel', description: 'Reverse erroneous diesel fill records with reason' },
+  { code: 'fuel_tanks:read', module: 'fuel', description: 'View optional central depot fuel tanks and movements' },
+  { code: 'fuel_tanks:manage', module: 'fuel', description: 'Create, configure, and deactivate central depot tanks' },
+  { code: 'fuel_stock:adjust', module: 'fuel', description: 'Record opening stock, gains, shortages, spillage, and returns' },
+  { code: 'fuel_suppliers:read', module: 'fuel', description: 'View diesel pump and supplier records' },
+  { code: 'fuel_suppliers:manage', module: 'fuel', description: 'Create, update, and deactivate diesel suppliers' },
+  { code: 'fuel_purchases:read', module: 'fuel', description: 'View bulk and direct diesel purchase records' },
+  { code: 'fuel_purchases:create', module: 'fuel', description: 'Record bulk depot purchases and authorize credit purchases' },
+  { code: 'fuel_purchases:manage', module: 'fuel', description: 'Mark unpaid credit diesel purchases as paid' },
+  { code: 'fuel_purchases:reverse', module: 'fuel', description: 'Reverse erroneous bulk diesel purchases' },
   { code: 'follow_ups:manage', module: 'jobs', description: 'Create and track straw reaper follow-up prompts' },
 
   // Small Tools
@@ -127,7 +137,6 @@ export const ROLE_PERMISSION_CODES = {
     'equipment:read',
     'equipment:manage',
     'rates:read',
-    'rates:manage',
     'operators:read',
     'operators:manage',
     'bookings:read',
@@ -142,6 +151,13 @@ export const ROLE_PERMISSION_CODES = {
     'meter_readings:create',
     'fuel_logs:read',
     'fuel_logs:create',
+    'fuel_logs:reverse',
+    'fuel_tanks:read',
+    'fuel_suppliers:read',
+    'fuel_suppliers:manage',
+    'fuel_purchases:read',
+    'fuel_purchases:create',
+    'fuel_purchases:manage',
     'follow_ups:manage',
     'tools:checkout',
     'tools:checkin',
@@ -159,9 +175,7 @@ export const ROLE_PERMISSION_CODES = {
     'payments:read',
     'payments:record',
     'deposits:settle',
-    'refunds:approve',
     'wages:read',
-    'wages:manage',
     'analytics:read_ops',
     'reports:export',
   ],
@@ -175,11 +189,13 @@ export const ROLE_PERMISSION_CODES = {
     'operators:read',
     'bookings:read',
     'bookings:create',
-    'bookings:update',
     'schedule:read',
     'jobs:read',
     'fuel_logs:read',
     'fuel_logs:create',
+    'fuel_tanks:read',
+    'fuel_suppliers:read',
+    'fuel_purchases:read',
     'follow_ups:manage',
     'tools:checkout',
     'tools:checkin',
@@ -204,6 +220,7 @@ export const ROLE_PERMISSION_CODES = {
     'jobs:read',
     'jobs:execute',
     'meter_readings:create',
+    'fuel_logs:read',
     'fuel_logs:create',
     'follow_ups:manage',
     'maintenance:read',
@@ -280,6 +297,18 @@ export async function seedRbac(pool) {
         mappingsCount += 1;
       }
     }
+
+    // Repeatable policy revocation so re-running seedRbac keeps existing DBs aligned
+    await client.query(`
+      DELETE FROM role_permissions rp
+       USING roles r, permissions p
+       WHERE rp.role_id = r.id
+         AND rp.permission_id = p.id
+         AND (
+           (r.code = 'MANAGER' AND p.code IN ('rates:manage', 'wages:manage', 'refunds:approve'))
+           OR (r.code = 'STAFF' AND p.code IN ('bookings:update'))
+         )
+    `);
 
     return {
       roles: ROLES.length,
